@@ -72,6 +72,8 @@ impl Feed {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Item {
     pub id: u64,
+    #[serde(rename = "type", default)]
+    pub kind: String,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
@@ -95,6 +97,10 @@ pub struct Item {
 }
 
 impl Item {
+    pub fn is_job(&self) -> bool {
+        self.kind == "job"
+    }
+
     pub fn external_url(&self) -> Option<&str> {
         self.url.as_deref().filter(|url| !url.trim().is_empty())
     }
@@ -534,6 +540,7 @@ impl Client {
             .filter_map(|hit| {
                 Some(Item {
                     id: hit.object_id.parse().ok()?,
+                    kind: "story".to_owned(),
                     title: hit.title.unwrap_or_default(),
                     url: hit.url.filter(|url| !url.trim().is_empty()),
                     text: hit.story_text.filter(|text| !text.trim().is_empty()),
@@ -1263,6 +1270,7 @@ mod tests {
         let client = Client::new().unwrap();
         let sample = Item {
             id: 7,
+            kind: "story".to_owned(),
             title: "Cached".to_owned(),
             by: "me".to_owned(),
             url: None,
@@ -1300,5 +1308,14 @@ mod tests {
             Some("vote?id=42&how=up&auth=sec&goto=item%3Fid%3D42")
         );
         assert_eq!(extract_vote_path(page, 42, "un"), None);
+    }
+
+    #[test]
+    fn decodes_item_kind_for_job_filtering() {
+        let raw = r#"{"id":99,"type":"job","title":"Hiring Rust engineers","by":"acme"}"#;
+        let item: Item = serde_json::from_str(raw).unwrap();
+        assert!(item.is_job());
+        let story: Item = serde_json::from_str(r#"{"id":100,"title":"Story"}"#).unwrap();
+        assert!(!story.is_job());
     }
 }

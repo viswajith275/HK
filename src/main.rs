@@ -211,6 +211,8 @@ struct Settings {
     post_color: Option<usize>,
     comment_color: usize,
     reply_color: usize,
+    hide_jobs: bool,
+    muted_terms: String,
 }
 
 impl Default for Settings {
@@ -228,8 +230,30 @@ impl Default for Settings {
             post_color: None,
             comment_color: 0, // blue
             reply_color: 7,   // mauve / purple
+            hide_jobs: false,
+            muted_terms: String::new(),
         }
     }
+}
+
+fn story_visible(story: &Item, mode: &Mode, hide_jobs: bool, muted_terms: &str) -> bool {
+    if hide_jobs && !matches!(mode, Mode::Feed(Feed::Jobs)) && story.is_job() {
+        return false;
+    }
+    if muted_terms.trim().is_empty() {
+        return true;
+    }
+    let title_lower = story.title.to_ascii_lowercase();
+    let domain_lower = story.domain().to_ascii_lowercase();
+    !muted_terms
+        .split(',')
+        .map(|term| term.trim().to_ascii_lowercase())
+        .filter(|term| !term.is_empty())
+        .any(|term| title_lower.contains(&term) || domain_lower.contains(&term))
+}
+
+fn bookmarks_export_json(ids: &[u64]) -> String {
+    serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned())
 }
 
 struct Palette {
@@ -700,6 +724,7 @@ enum Mode {
     Feed(Feed),
     Search(String),
     Bookmarks,
+    Upvoted,
 }
 
 impl Mode {
@@ -708,6 +733,7 @@ impl Mode {
             Self::Feed(feed) => feed.label().to_owned(),
             Self::Search(query) => format!("Search: {query}"),
             Self::Bookmarks => "Bookmarks".to_owned(),
+            Self::Upvoted => "Upvoted".to_owned(),
         }
     }
 }
@@ -851,6 +877,7 @@ struct State {
     reply_draft: TextEdit,
     reply_busy: bool,
     reply_error: Option<String>,
+    muted_terms_edit: TextEdit,
     loading_stories: bool,
     loading_comments: bool,
     loading_preview: bool,
@@ -1511,6 +1538,34 @@ impl State {
         self.load_stories_page(generation, false);
     }
 
+    fn show_upvoted(&mut self) {
+        self.mode = Mode::Upvoted;
+        self.stories_error = None;
+        let generation = self.next_stories_gen();
+        let mut ids: Vec<u64> = self.upvoted_ids.iter().copied().collect();
+        ids.sort_unstable_by(|a, b| b.cmp(a));
+        self.story_ids = ids;
+        self.stories_offset = 0;
+        self.stories.clear();
+        self.comment_ids.clear();
+        self.comments_offset = 0;
+        self.comments.clear();
+        self.selected = None;
+        if self.story_ids.is_empty() {
+            self.loading_stories = false;
+            self.loading_comments = false;
+            self.loading_preview = false;
+            self.comments_error = None;
+            return;
+        }
+        self.load_stories_page(generation, false);
+    }
+
+    fn apply_muted_terms(&mut self) {
+        let terms = self.muted_terms_edit.text.trim().to_owned();
+        self.update_settings(|st| st.muted_terms = terms);
+    }
+
     fn refresh(&mut self) {
         match self.mode.clone() {
             Mode::Feed(feed) => self.load_feed(feed, true),
@@ -1519,6 +1574,7 @@ impl State {
                 self.search();
             }
             Mode::Bookmarks => self.show_bookmarks(),
+            Mode::Upvoted => self.show_upvoted(),
         }
     }
 
@@ -1840,6 +1896,7 @@ impl State {
             || self.submit_text.focused
             || self.comment_draft.focused
             || self.reply_draft.focused
+            || self.muted_terms_edit.focused
     }
 
     fn move_selection(&mut self, delta: isize) {
@@ -2840,6 +2897,19 @@ fn view_settings_panel(state: &State, panel_w: f32, system_dark: bool, p: &Palet
                     },
                 ))
                 .child(pill_button(
+                    "export-bookmarks",
+                    "Export bookmarks",
+                    false,
+                    Some(p.accent),
+                    p,
+                    |s, tx| {
+                        let json = bookmarks_export_json(&s.bookmarks);
+                        tx.copy(json);
+                        s.cache_status =
+                            Some(format!("Copied {} bookmark IDs to clipboard.", s.bookmarks.len()));
+                    },
+                ))
+                .child(pill_button(
                     "reset-settings",
                     "Reset defaults",
                     false,
@@ -2847,6 +2917,7 @@ fn view_settings_panel(state: &State, panel_w: f32, system_dark: bool, p: &Palet
                     p,
                     |s, tx| {
                         tx.instant();
+                        s.muted_terms_edit.text.clear();
                         s.update_settings(|st| *st = Settings::default());
                     },
                 )),
@@ -2855,6 +2926,56 @@ fn view_settings_panel(state: &State, panel_w: f32, system_dark: bool, p: &Palet
         data_inner = data_inner.child(text(status.as_str()).font(TYPE_META).color(p.ramps[3]).wrap().w_full());
     }
     let data_card = p.float_shadow(data_inner, 2, None);
+
+    let filters_card = p.float_shadow(
+        col()
+            .w_full()
+            .padding(14.0)
+            .gap(10.0)
+            .radius(14.0)
+            .fill(p.surface2)
+            .child(text("FILTERS").font(TYPE_SECTION).color(p.subtle))
+            .child(setting_toggle_row(
+                "opt-hide-jobs",
+                "Hide job posts",
+                state.settings.hide_jobs,
+                p,
+                |s| s.update_settings(|st| st.hide_jobs = !st.hide_jobs),
+            ))
+            .child(
+                col()
+                    .w_full()
+                    .gap(5.0)
+                    .child(text("Muted keywords or domains").font(TYPE_LABEL).color(p.text))
+                    .child(form_field(
+                        "muted-terms",
+                        "crypto, pdf, example.com",
+                        &state.muted_terms_edit,
+                        false,
+                        p,
+                        |s| &mut s.muted_terms_edit,
+                        |s, _| s.apply_muted_terms(),
+                    ))
+                    .child(
+                        row()
+                            .w_full()
+                            .pt(2.0)
+                            .items_center()
+                            .child(text("Comma-separated").font(TYPE_META).color(p.subtle))
+                            .child(spacer())
+                            .child(pill_button(
+                                "apply-filters",
+                                "Apply",
+                                false,
+                                Some(p.accent),
+                                p,
+                                |s, _| s.apply_muted_terms(),
+                            )),
+                    ),
+            ),
+        2,
+        None,
+    );
 
     let content = col()
         .w_full()
@@ -2865,6 +2986,7 @@ fn view_settings_panel(state: &State, panel_w: f32, system_dark: bool, p: &Palet
         .child(themes_card)
         .child(role_colors_card(state, p))
         .child(local_model_card(state, p))
+        .child(filters_card)
         .child(layout_card)
         .child(data_card)
         .child(
@@ -2977,7 +3099,7 @@ fn nav_row(
         .focusable(true)
         .cursor(Cursor::Pointer)
         .w_full()
-        .h(if compact { 25.0 } else { 32.0 })
+        .h(if compact { 23.0 } else { 32.0 })
         .px(10.0)
         .items_center()
         .radius(9.0)
@@ -4074,7 +4196,7 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         .pt(if compact { 0.0 } else { 8.0 })
         .pb(if compact { 8.0 } else { 14.0 })
         .px(12.0)
-        .gap(if compact { 8.0 } else { 18.0 })
+        .gap(if compact { 6.0 } else { 18.0 })
         .child(
             row()
                 .px(10.0)
@@ -4109,6 +4231,15 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
                     compact,
                     &p,
                     |state| state.show_bookmarks(),
+                ))
+                .child(nav_row(
+                    "upvoted",
+                    "Upvoted",
+                    Some(state.upvoted_ids.len().to_string()),
+                    state.mode == Mode::Upvoted,
+                    compact,
+                    &p,
+                    |state| state.show_upvoted(),
                 ))
                 .child(nav_row(
                     "settings",
@@ -4347,6 +4478,19 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         .gap(16.0)
         .transition(Transition::none())
         .instant_changes();
+    let visible_stories: Vec<(usize, &Item)> = state
+        .stories
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            story_visible(
+                s,
+                &state.mode,
+                state.settings.hide_jobs,
+                &state.muted_terms_edit.text,
+            )
+        })
+        .collect();
     if state.stories.is_empty() && state.stories_error.is_none() {
         if state.loading_stories {
             let total_skel = cols * 3;
@@ -4372,6 +4516,7 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         } else {
             let empty = match state.mode {
                 Mode::Bookmarks => "No saved stories yet. Bookmark any story to read it later.",
+                Mode::Upvoted => "No upvoted items yet in this session.",
                 Mode::Search(_) => "No matching stories found.",
                 Mode::Feed(_) => "No stories loaded. Press Refresh to fetch from Hacker News.",
             };
@@ -4382,17 +4527,30 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
                     .child(text(empty).font(TYPE_BODY).color(p.subtle).wrap().w_full()),
             );
         }
+    } else if visible_stories.is_empty() && state.stories_error.is_none() {
+        grid_rows = grid_rows.child(
+            el().key("feed-filtered-empty")
+                .w_full()
+                .padding(16.0)
+                .child(
+                    text("All loaded stories are hidden by your active filters in Settings.")
+                        .font(TYPE_BODY)
+                        .color(p.subtle)
+                        .wrap()
+                        .w_full(),
+                ),
+        );
     } else {
         let mut idx = 0;
-        while idx < state.stories.len() {
+        while idx < visible_stories.len() {
             let mut line = row()
                 .key(format!("feed-row-{idx}"))
                 .w_full()
                 .gap(16.0)
                 .items_start();
             for col_i in 0..cols {
-                if let Some(story) = state.stories.get(idx + col_i) {
-                    line = line.child(story_card(idx + col_i, story, thumb_h, state, &p));
+                if let Some(&(orig_idx, story)) = visible_stories.get(idx + col_i) {
+                    line = line.child(story_card(orig_idx, story, thumb_h, state, &p));
                 } else {
                     line = line.child(
                         el().key(format!("feed-pad-{idx}-{col_i}"))
@@ -4894,6 +5052,7 @@ fn sample_stories(now: u64) -> (Vec<Item>, Vec<Item>) {
     let stories = vec![
         Item {
             id: 101,
+            kind: "story".to_owned(),
             title: "Building a native GPU reading desk in Rust without Chromium".to_owned(),
             by: "viswajith".to_owned(),
             url: Some("https://www.rust-lang.org/learn".to_owned()),
@@ -4907,6 +5066,7 @@ fn sample_stories(now: u64) -> (Vec<Item>, Vec<Item>) {
         },
         Item {
             id: 102,
+            kind: "story".to_owned(),
             title: "Show HN: Fast SQLite backups over object storage".to_owned(),
             by: "alice".to_owned(),
             url: Some("https://blog.example.com/sqlite-wal".to_owned()),
@@ -4920,6 +5080,7 @@ fn sample_stories(now: u64) -> (Vec<Item>, Vec<Item>) {
         },
         Item {
             id: 103,
+            kind: "story".to_owned(),
             title: "Ask HN: What tools quietly made your workday calmer this year?".to_owned(),
             by: "mira".to_owned(),
             url: None,
@@ -4933,6 +5094,7 @@ fn sample_stories(now: u64) -> (Vec<Item>, Vec<Item>) {
         },
         Item {
             id: 104,
+            kind: "story".to_owned(),
             title: "Understanding modern GPU text rendering and subpixel contrast".to_owned(),
             by: "devon".to_owned(),
             url: Some("https://gfx.example.org/text".to_owned()),
@@ -4946,6 +5108,7 @@ fn sample_stories(now: u64) -> (Vec<Item>, Vec<Item>) {
         },
         Item {
             id: 105,
+            kind: "story".to_owned(),
             title: "Why simple caches beat clever distributed state for desktop apps".to_owned(),
             by: "maya".to_owned(),
             url: Some("https://notes.example.net/cache".to_owned()),
@@ -4959,6 +5122,7 @@ fn sample_stories(now: u64) -> (Vec<Item>, Vec<Item>) {
         },
         Item {
             id: 106,
+            kind: "story".to_owned(),
             title: "A field guide to calm, keyboard-first interfaces".to_owned(),
             by: "leo".to_owned(),
             url: Some("https://design.example.io/keys".to_owned()),
@@ -4974,6 +5138,7 @@ fn sample_stories(now: u64) -> (Vec<Item>, Vec<Item>) {
     let comments = vec![
         Item {
             id: 201,
+            kind: "comment".to_owned(),
             title: String::new(),
             by: "pat".to_owned(),
             url: None,
@@ -4987,6 +5152,7 @@ fn sample_stories(now: u64) -> (Vec<Item>, Vec<Item>) {
         },
         Item {
             id: 202,
+            kind: "comment".to_owned(),
             title: String::new(),
             by: "sam".to_owned(),
             url: None,
@@ -5050,6 +5216,7 @@ fn populate_cards(state: &mut State, open_first: bool) {
         vec![
             Item {
                 id: 301,
+                kind: "comment".to_owned(),
                 title: String::new(),
                 by: "viswajith".to_owned(),
                 url: None,
@@ -5063,6 +5230,7 @@ fn populate_cards(state: &mut State, open_first: bool) {
             },
             Item {
                 id: 302,
+                kind: "comment".to_owned(),
                 title: String::new(),
                 by: "elena".to_owned(),
                 url: None,
@@ -5213,6 +5381,48 @@ fn scene_yt(state: &mut State) {
     state.panel = PanelMode::Settings;
 }
 
+fn scene_mono_dark(state: &mut State) {
+    populate_cards(state, true);
+    state.settings = Settings {
+        theme: ThemePreset::Monochrome,
+        appearance: AppearanceMode::Dark,
+        color_from_images: false,
+        ..Settings::default()
+    };
+    state.panel = PanelMode::Story;
+}
+
+fn scene_mono_light(state: &mut State) {
+    populate_cards(state, true);
+    state.settings = Settings {
+        theme: ThemePreset::Monochrome,
+        appearance: AppearanceMode::Light,
+        color_from_images: false,
+        ..Settings::default()
+    };
+    state.panel = PanelMode::Story;
+}
+
+fn scene_nord(state: &mut State) {
+    populate_cards(state, true);
+    state.settings = Settings {
+        theme: ThemePreset::Nord,
+        appearance: AppearanceMode::Dark,
+        ..Settings::default()
+    };
+    state.panel = PanelMode::Story;
+}
+
+fn scene_rose(state: &mut State) {
+    populate_cards(state, true);
+    state.settings = Settings {
+        theme: ThemePreset::RosePine,
+        appearance: AppearanceMode::Dark,
+        ..Settings::default()
+    };
+    state.panel = PanelMode::Story;
+}
+
 fn main() {
     let spec = AppSpec {
         min_size: Some((720.0, 520.0)),
@@ -5225,9 +5435,13 @@ fn main() {
             ("submit", scene_submit),
             ("settings", scene_settings),
             ("mono", scene_mono),
+            ("mono-dark", scene_mono_dark),
+            ("mono-light", scene_mono_light),
             ("material", scene_material),
             ("hn", scene_hn),
             ("yt", scene_yt),
+            ("nord", scene_nord),
+            ("rose", scene_rose),
         ],
         setup: Some(|state: &mut State, waker| {
             state.preview_req.set_waker(waker.clone());
@@ -5249,6 +5463,7 @@ fn main() {
         let prefs = Prefs::open(APP_ID);
         let bookmarks = prefs.get::<Vec<u64>>(BOOKMARKS_KEY).unwrap_or_default();
         let settings = prefs.get::<Settings>(SETTINGS_KEY).unwrap_or_default();
+        let muted_terms_edit = TextEdit::new(&settings.muted_terms);
         let session = prefs.get::<Session>(SESSION_KEY);
         let read_ids: HashSet<u64> = prefs
             .get::<Vec<u64>>(READ_IDS_KEY)
@@ -5299,6 +5514,7 @@ fn main() {
             reply_draft: TextEdit::new(""),
             reply_busy: false,
             reply_error: None,
+            muted_terms_edit,
             loading_stories: false,
             loading_comments: false,
             loading_preview: false,
@@ -5376,5 +5592,49 @@ mod tests {
         assert!(!is_good_thumbnail(&tiny));
         assert!(!is_good_thumbnail(&banner));
         assert!(is_good_thumbnail(&good));
+    }
+
+    #[test]
+    fn filters_jobs_and_muted_terms() {
+        let job = Item {
+            id: 1,
+            kind: "job".to_owned(),
+            title: "Acme is hiring".to_owned(),
+            by: "acme".to_owned(),
+            url: Some("https://acme.example/jobs".to_owned()),
+            text: None,
+            score: 1,
+            descendants: 0,
+            time: None,
+            kids: Vec::new(),
+            deleted: false,
+            dead: false,
+        };
+        let story = Item {
+            id: 2,
+            kind: "story".to_owned(),
+            title: "New Crypto Wallet Guide".to_owned(),
+            by: "bob".to_owned(),
+            url: Some("https://blog.example.org/post".to_owned()),
+            text: None,
+            score: 42,
+            descendants: 5,
+            time: None,
+            kids: Vec::new(),
+            deleted: false,
+            dead: false,
+        };
+        assert!(!story_visible(&job, &Mode::Feed(Feed::Top), true, ""));
+        assert!(story_visible(&job, &Mode::Feed(Feed::Jobs), true, ""));
+        assert!(story_visible(&job, &Mode::Feed(Feed::Top), false, ""));
+        assert!(!story_visible(&story, &Mode::Feed(Feed::Top), false, "crypto, pdf"));
+        assert!(!story_visible(&story, &Mode::Feed(Feed::Top), false, "example.org"));
+        assert!(story_visible(&story, &Mode::Feed(Feed::Top), false, "rust"));
+    }
+
+    #[test]
+    fn exports_bookmarks_json() {
+        assert_eq!(bookmarks_export_json(&[10, 42]), "[10,42]");
+        assert_eq!(bookmarks_export_json(&[]), "[]");
     }
 }
