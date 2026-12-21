@@ -38,6 +38,91 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
+      - name: Generate app icons
+        shell: bash
+        run: |
+          mkdir -p assets
+          PY=$(command -v python3 || command -v python)
+          "$PY" - <<'PY'
+          import math, struct, zlib
+
+          def sd_round_box(px, py, cx, cy, bx, by, r):
+              dx = abs(px - cx) - bx + r
+              dy = abs(py - cy) - by + r
+              return math.hypot(max(dx, 0.0), max(dy, 0.0)) + min(max(dx, dy), 0.0) - r
+
+          def sd_seg(px, py, ax, ay, bx, by):
+              pax, pay = px - ax, py - ay
+              bax, bay = bx - ax, by - ay
+              h = max(0.0, min(1.0, (pax * bax + pay * bay) / (bax * bax + bay * bay)))
+              return math.hypot(pax - bax * h, pay - bay * h)
+
+          def render_png(size):
+              aa = 1.5 / size
+              r = 0.036
+              segs = [
+                  (0.26, 0.32, 0.26, 0.68), (0.46, 0.32, 0.46, 0.68), (0.26, 0.50, 0.46, 0.50),
+                  (0.56, 0.32, 0.56, 0.68), (0.57, 0.51, 0.74, 0.32), (0.62, 0.46, 0.75, 0.68),
+              ]
+              rows = []
+              for y in range(size):
+                  py = (y + 0.5) / size
+                  row = bytearray(1 + size * 4)
+                  for x in range(size):
+                      px = (x + 0.5) / size
+                      d_box = sd_round_box(px, py, 0.5, 0.5, 0.42, 0.42, 0.11)
+                      if d_box > aa:
+                          continue
+                      alpha = max(0.0, min(1.0, 0.5 - d_box / aa))
+                      t = max(0.0, min(1.0, (px + py) * 0.5))
+                      cr = 245.0 * (1.0 - t) + 229.0 * t
+                      cg = 169.0 * (1.0 - t) + 147.0 * t
+                      cb = 127.0 * (1.0 - t) + 104.0 * t
+                      d_glyph = min(sd_seg(px, py, *s) - r for s in segs)
+                      if d_glyph < aa:
+                          g = max(0.0, min(1.0, 0.5 - d_glyph / aa))
+                          cr = cr * (1.0 - g) + 24.0 * g
+                          cg = cg * (1.0 - g) + 25.0 * g
+                          cb = cb * (1.0 - g) + 38.0 * g
+                      i = 1 + x * 4
+                      row[i] = int(cr + 0.5)
+                      row[i + 1] = int(cg + 0.5)
+                      row[i + 2] = int(cb + 0.5)
+                      row[i + 3] = int(alpha * 255.0 + 0.5)
+                  rows.append(bytes(row))
+
+              def chunk(tag, data):
+                  return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+
+              return (
+                  b"\x89PNG\r\n\x1a\n"
+                  + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+                  + chunk(b"IDAT", zlib.compress(b"".join(rows), 9))
+                  + chunk(b"IEND", b"")
+              )
+
+          png512 = render_png(512)
+          png256 = render_png(256)
+          open("assets/icon.png", "wb").write(png512)
+          open("assets/icon-256.png", "wb").write(png256)
+          ico_hdr = struct.pack("<HHH", 0, 1, 1)
+          ico_dir = struct.pack("<BBBBHHII", 0, 0, 0, 0, 1, 32, len(png256), 22)
+          open("assets/icon.ico", "wb").write(ico_hdr + ico_dir + png256)
+          PY
+
+      - name: Compile Windows icon resource
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          rc_bin=$(find "/c/Program Files (x86)/Windows Kits/10/bin" -name rc.exe -path "*/x64/*" 2>/dev/null | sort -V | tail -n1)
+          if [ -z "$rc_bin" ]; then
+            echo "rc.exe not found" >&2
+            exit 1
+          fi
+          echo '1 ICON "assets/icon.ico"' > hk.rc
+          MSYS_NO_PATHCONV=1 "$rc_bin" /nologo /fo hk.res hk.rc
+          echo "RUSTFLAGS=-C link-arg=$(cygpath -w "$PWD/hk.res")" >> "$GITHUB_ENV"
+
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
 
@@ -63,6 +148,15 @@ jobs:
           cp "target/${{ matrix.target }}/release/hk" "$app/Contents/MacOS/hk"
           chmod 755 "$app/Contents/MacOS/hk"
 
+          iconset="stage/hk.iconset"
+          mkdir -p "$iconset"
+          for sz in 16 32 128 256 512; do
+            sips -z "$sz" "$sz" assets/icon.png --out "$iconset/icon_${sz}x${sz}.png" >/dev/null
+            sips -z "$((sz * 2))" "$((sz * 2))" assets/icon.png --out "$iconset/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1 || true
+          done
+          cp assets/icon.png "$iconset/icon_512x512.png"
+          iconutil -c icns "$iconset" -o "$app/Contents/Resources/hk.icns"
+
           cat > "$app/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -70,6 +164,7 @@ jobs:
           <dict>
             <key>CFBundleName</key><string>hk</string>
             <key>CFBundleDisplayName</key><string>hk</string>
+            <key>CFBundleIconFile</key><string>hk</string>
             <key>CFBundleIdentifier</key><string>io.github.${{ github.repository_owner }}.hk</string>
             <key>CFBundleExecutable</key><string>hk</string>
             <key>CFBundlePackageType</key><string>APPL</string>
@@ -106,8 +201,12 @@ jobs:
           debver=$(printf '%s' "$ver" | sed 's/-/~/g')   # 0.2.0-rc1 -> 0.2.0~rc1
           root="stage/hk_${debver}_amd64"
 
-          mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications" dist
+          mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications" \
+            "$root/usr/share/icons/hicolor/256x256/apps" \
+            "$root/usr/share/icons/hicolor/512x512/apps" dist
           install -m 755 "target/${{ matrix.target }}/release/hk" "$root/usr/bin/hk"
+          install -m 644 assets/icon-256.png "$root/usr/share/icons/hicolor/256x256/apps/hk.png"
+          install -m 644 assets/icon.png "$root/usr/share/icons/hicolor/512x512/apps/hk.png"
 
           cat > "$root/usr/share/applications/hk.desktop" <<EOF
           [Desktop Entry]
@@ -115,6 +214,7 @@ jobs:
           Name=hk
           Comment=Hacker News client
           Exec=hk
+          Icon=hk
           Terminal=false
           Categories=Network;News;
           EOF
@@ -159,23 +259,8 @@ jobs:
           Categories=Network;News;
           EOF
 
-          # Icon: use assets/icon.png if the repo has one, else generate a placeholder.
-          if [ -f assets/icon.png ]; then
-            cp assets/icon.png "$appdir/hk.png"
-          else
-            python3 - <<'PY'
-          import zlib, struct
-          w = h = 256
-          raw = (b"\x00" + bytes([40, 44, 52, 255]) * w) * h
-          def chunk(t, d):
-              return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
-          png = (b"\x89PNG\r\n\x1a\n"
-                 + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
-                 + chunk(b"IDAT", zlib.compress(raw))
-                 + chunk(b"IEND", b""))
-          open("stage/AppDir/hk.png", "wb").write(png)
-          PY
-          fi
+          cp assets/icon.png "$appdir/hk.png"
+          cp assets/icon.png "$appdir/.DirIcon"
 
           ln -s usr/bin/hk "$appdir/AppRun"
 

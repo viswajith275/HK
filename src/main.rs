@@ -468,8 +468,8 @@ impl Palette {
     fn hover_surface(&self, base: Color, accent: Option<Color>) -> Color {
         if self.dark {
             match accent {
-                Some(a) => self.mix(base, a, 0.14),
-                None => self.mix(base, Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, 0.08),
+                Some(a) => self.mix(base, a, 0.10),
+                None => self.mix(base, self.text, 0.05),
             }
         } else {
             match accent {
@@ -482,7 +482,7 @@ impl Palette {
     fn press_surface(&self, base: Color, accent: Option<Color>) -> Color {
         if self.dark {
             match accent {
-                Some(a) => self.mix(base, a, 0.24),
+                Some(a) => self.mix(base, a, 0.16),
                 None => self.surface3,
             }
         } else {
@@ -562,7 +562,7 @@ impl Palette {
                 y: 2.0,
                 blur: if level >= 3 { 22.0 } else { 12.0 },
                 spread: -1.0,
-                color: self.tint(g, if self.dark { 0.24 } else { 0.18 }),
+                color: self.tint(g, if self.dark { 0.12 } else { 0.18 }),
                 inset: false,
             });
         }
@@ -580,10 +580,16 @@ impl Palette {
 
     fn mix(&self, base: Color, accent: Color, amount: f32) -> Color {
         let t = amount.clamp(0.0, 1.0);
+        // Blend in perceptual gamma space so dark-mode tints and hovers don't jump in luminance.
+        let blend = |a: f32, b: f32| {
+            let ga = a.clamp(0.0, 1.0).powf(1.0 / 2.2);
+            let gb = b.clamp(0.0, 1.0).powf(1.0 / 2.2);
+            (ga * (1.0 - t) + gb * t).powf(2.2)
+        };
         Color {
-            r: base.r * (1.0 - t) + accent.r * t,
-            g: base.g * (1.0 - t) + accent.g * t,
-            b: base.b * (1.0 - t) + accent.b * t,
+            r: blend(base.r, accent.r),
+            g: blend(base.g, accent.g),
+            b: blend(base.b, accent.b),
             a: 1.0,
         }
     }
@@ -612,14 +618,20 @@ impl Palette {
         }
         if let Some(vibrant) = meta.and_then(|m| m.accent) {
             if self.dark {
-                let lift = (0.30 - vibrant.r.max(vibrant.g).max(vibrant.b)).max(0.0);
-                let lifted = Color {
-                    r: (vibrant.r + lift).clamp(0.0, 1.0),
-                    g: (vibrant.g + lift).clamp(0.0, 1.0),
-                    b: (vibrant.b + lift).clamp(0.0, 1.0),
-                    a: 1.0,
+                let peak = vibrant.r.max(vibrant.g).max(vibrant.b);
+                let lifted = if peak < 0.28 && peak > 0.001 {
+                    let s = (0.28 / peak).min(3.0);
+                    Color {
+                        r: (vibrant.r * s).clamp(0.0, 1.0),
+                        g: (vibrant.g * s).clamp(0.0, 1.0),
+                        b: (vibrant.b * s).clamp(0.0, 1.0),
+                        a: 1.0,
+                    }
+                } else {
+                    vibrant
                 };
-                self.mix(lifted, self.muted, 0.22)
+                let harmonized = self.mix(lifted, self.accent, 0.20);
+                self.mix(harmonized, self.text, 0.14)
             } else {
                 self.mix(vibrant, self.text, 0.30)
             }
@@ -3275,8 +3287,8 @@ fn thumbnail_el(
 
     // Blended image-free gradient tile (no summary text, no low-res image).
     let kicker = story_kicker(story);
-    let grad_top = p.mix(p.surface2, accent, if p.dark { 0.28 } else { 0.18 });
-    let grad_bot = p.mix(p.surface1, accent, if p.dark { 0.08 } else { 0.06 });
+    let grad_top = p.mix(p.surface2, accent, if p.dark { 0.16 } else { 0.18 });
+    let grad_bot = p.mix(p.surface1, accent, if p.dark { 0.05 } else { 0.06 });
     let badge_chip = row()
         .gap(6.0)
         .items_center()
