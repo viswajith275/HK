@@ -70,45 +70,19 @@
   </tr>
 </table>
 
-## Download
-
-Grab the latest build for your platform from the [Releases](../../releases/latest) page.
-
-| Platform | File | Notes |
-| --- | --- | --- |
-| Windows (x86_64) | `hk-<version>-windows-x86_64.exe` | Standalone executable. SmartScreen may warn on first run: **More info → Run anyway**. |
-| macOS (Apple Silicon) | `hk-<version>-macos-arm64.dmg` | Drag **hk** to Applications. Ad-hoc signed, not notarized: right-click → **Open** on first launch. |
-| Linux (x86_64) | `hk_<version>_amd64.deb` | `sudo apt install ./hk_<version>_amd64.deb` (Debian, Ubuntu and derivatives). |
-| Linux (x86_64) | `hk-<version>-linux-x86_64.AppImage` | `chmod +x` the file and run it. Needs system GL/Vulkan, Wayland or X11, and fontconfig libraries. |
-
-### Verify downloads
-
-Every file has a matching `.sha256`, and the release includes a combined `SHA256SUMS`. Download the files you want plus `SHA256SUMS`, then:
-
-```sh
-# Linux
-sha256sum -c SHA256SUMS --ignore-missing
-
-# macOS
-shasum -a 256 -c SHA256SUMS --ignore-missing
-```
-
-```powershell
-# Windows (PowerShell): compare against the matching line in SHA256SUMS
-Get-FileHash .\hk-<version>-windows-x86_64.exe -Algorithm SHA256
-```
-
 ## Features
 
 - **Feeds & Search:** Top, Best, New, Ask HN, Show HN, Jobs, and Algolia search with sorting (`Rank` / `Points` / `Discussed`) and on-demand infinite scroll.
-- **Visual Cards & Side Panel:** High-resolution article thumbnails with fallback HTML `<img>` scanning, low-res filtering, and soft accent-matched gradient tiles when no image exists. Side panel hides empty thumbnail boxes.
-- **Image-Matched & Role Colors:** Saturation-weighted dominant color extracted from decoded thumbnails (plus dedicated customizable colors for Posts, Comments, Replies, and highlighted `OP` replies).
-- **15 Dual-Mode Themes:** Monochrome (default), Hacker News, YouTube, GitHub, Catppuccin, Material, Tokyo Night, Nord, Rosé Pine, Gruvbox, Solarized, Everforest, Paper, Ink, and Sage — with `System` / `Dark` / `Light` modes, perceptual gamma color blending, and layered floating shadows.
-- **Accounts & Write Actions:** Sign in to Hacker News, upvote stories & comments, submit new posts, comment, and reply inline.
-- **Local AI Summaries (Optional):** Automatically uses the smallest installed Ollama model on `127.0.0.1:11434` (or a model selected in Settings), falling back cleanly to article excerpts.
-- **Filters & Library:** Persistent `Bookmarks` (with JSON clipboard export), session `Upvoted` view, `Hide job posts` toggle, comma-separated keyword/domain muting, read tracking, and one-click cache clearing.
-- **Update Checker:** Checks GitHub Releases (`viswajith275/HK`) on launch and on demand in Settings, showing an unobtrusive update badge in the sidebar when a newer version is available.
-- **Smooth Native UI:** GPU-accelerated spring transitions, stepped skeleton shimmers, native platform scroll physics, and keyboard navigation.
+- **Visual Cards & Responsive Grid:** Adaptive multi-column story cards (and compact sidebar at narrow widths) with favicons, high-resolution `og:image` / HTML `<img>` thumbnails, low-res/icon filtering, and soft accent-matched gradient tiles when no image exists.
+- **Side-Panel Reader & Discussions:** Opens stories alongside the feed with automatic scroll-to-top, one-click link copying, external browser actions (article or HN thread), collapsible comment threads, on-demand nested replies (up to depth 3), and `OP` author highlights.
+- **Image-Matched & Role Colors:** Saturation-weighted dominant color extracted from decoded thumbnails, plus per-role color swatches for **Posts** (`Auto` or manual), **Comments**, and **Replies** with live preview.
+- **15 Dual-Mode Themes:** Monochrome (default), Hacker News, YouTube, GitHub, Catppuccin, Material, Tokyo Night, Nord, Rosé Pine, Gruvbox, Solarized, Everforest, Paper, Ink, and Sage — with `System` / `Dark` / `Light` modes and perceptual gamma color blending.
+- **Display & Layout Controls:** Text size scaling (`Small` / `Normal` / `Large`), `Compact cards`, `Show thumbnails`, `Floating shadows`, `Image-matched colors`, and `Reset defaults`.
+- **Accounts & Write Actions:** Cookie-only Hacker News sign-in (via zeroized `SecretInput`), upvote/unvote stories and comments, submit new posts, post top-level comments, and reply inline.
+- **Local AI Summaries (Optional):** Connects to local Ollama (`127.0.0.1:11434`), automatically picking the smallest installed model (or a chosen model in Settings) and falling back cleanly to article excerpts.
+- **Filters, Library & Cache:** Persistent `Bookmarks` (with JSON clipboard export), session `Upvoted` view, `Hide job posts` toggle, comma-separated keyword/domain muting, `Read` history tracking & clearing, in-memory API/preview/favicon caching, and one-click `Clear cache`.
+- **Update Checker:** Checks GitHub Releases (`viswajith275/HK`) on launch and on demand in Settings (`UPDATES & ABOUT`), showing an update indicator in the sidebar when a newer version is available and linking directly to the GitHub repository.
+- **Smooth Native UI:** GPU-accelerated spring transitions, stepped skeleton shimmers, loading spinners, native platform scroll physics, and keyboard navigation.
 
 ## Keyboard Shortcuts
 
@@ -139,12 +113,6 @@ cargo build --offline --release
 ./target/release/hk
 ```
 
-Capture live-feed theme screenshots into `assets/screenshots/`:
-
-```sh
-./scripts/capture-screenshots.sh
-```
-
 On Linux, building from source needs these development packages (Debian/Ubuntu names):
 
 ```sh
@@ -152,18 +120,17 @@ sudo apt-get install -y libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
   libwayland-dev libgl1-mesa-dev libvulkan-dev libfontconfig1-dev pkg-config
 ```
 
-## Releasing
+## Contributing
 
-Releases are built by GitHub Actions and run **only when a `v*` tag is pushed**. Pushes to `main` and pull requests do not trigger a build.
+Contributions are welcome:
 
-```sh
-git tag v0.1.1
-git push origin v0.1.1
-```
-
-The workflow builds native packages for Windows (`.exe`), macOS Apple Silicon (`.dmg`) and Linux (`.deb`, `.AppImage`) with bundled app icons, writes a SHA-256 file for each, verifies the combined `SHA256SUMS`, and publishes everything to a GitHub Release with generated notes. Tags containing a hyphen (for example `v0.2.0-rc1`) are marked as pre-releases.
-
-Package versions come from the tag, so keep `Cargo.toml` in sync with it.
+1. Fork the repository and create a topic branch from `main`.
+2. Keep `#![forbid(unsafe_code)]` intact and place new logic in the appropriate module (`hn`, `theme`, `state`, or `main`) with tests in `tests/`.
+3. Run the test suite and release build before opening a pull request:
+   ```sh
+   cargo test --offline
+   cargo build --offline --release
+   ```
 
 ## Privacy
 
