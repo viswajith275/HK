@@ -994,7 +994,6 @@ fn is_junk_image_url(url: &str) -> bool {
     SKIP.iter().any(|needle| lower.contains(needle))
 }
 
-#[cfg(test)]
 pub fn extract_og_image(html: &str, base_url: &str) -> Option<String> {
     extract_image_candidates(html, base_url).into_iter().next()
 }
