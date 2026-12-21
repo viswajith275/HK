@@ -2,7 +2,7 @@
 
 mod hn;
 
-use hn::{ArticlePreview, Client, Feed, Item, Session};
+use hn::{ArticlePreview, Client, Feed, Item, ReleaseInfo, Session};
 use rune::color::{self, Color};
 use rune::prefs::Prefs;
 use rune::tok::{TextStyle, motion};
@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const APP_ID: &str = "dev.hk.desktop";
+const GITHUB_REPO: &str = "https://github.com/viswajith275/HK";
 const BOOKMARKS_KEY: &str = "bookmarks";
 const READ_IDS_KEY: &str = "read_ids";
 const SESSION_KEY: &str = "hn_session";
@@ -822,6 +823,7 @@ enum StreamMsg {
     },
     PostSubmitted(Result<(), String>),
     OllamaModels(Result<Vec<String>, String>),
+    UpdateCheck(Result<Option<ReleaseInfo>, String>),
 }
 
 struct PreviewLoaded {
@@ -831,15 +833,12 @@ struct PreviewLoaded {
 
 enum MediaSlot {
     Decoded(Image),
-    Direct(Pixels),
 }
 
 impl MediaSlot {
     fn pixels(&self) -> Option<&Pixels> {
-        match self {
-            Self::Decoded(img) => (img.size().is_some()).then_some(img.pixels()),
-            Self::Direct(px) => Some(px),
-        }
+        let Self::Decoded(img) = self;
+        img.size().is_some().then_some(img.pixels())
     }
 }
 
@@ -902,6 +901,9 @@ struct State {
     ollama_models: Vec<String>,
     ollama_busy: bool,
     ollama_status: Option<String>,
+    update_busy: bool,
+    update_info: Option<ReleaseInfo>,
+    update_status: Option<String>,
     cache_status: Option<String>,
     stories_error: Option<String>,
     comments_error: Option<String>,
@@ -1400,9 +1402,9 @@ impl State {
         let accent_sampled = sampled_px.is_some();
         let sampled_accent = sampled_px.and_then(sample_dominant_color);
         let prev = self.cards.remove(&story_id);
-        let existing_img = prev.as_ref().and_then(|m| m.image.as_ref()).map(|m| match m {
-            MediaSlot::Decoded(i) => MediaSlot::Decoded(i.clone()),
-            MediaSlot::Direct(p) => MediaSlot::Direct(p.clone()),
+        let existing_img = prev.as_ref().and_then(|m| m.image.as_ref()).map(|m| {
+            let MediaSlot::Decoded(i) = m;
+            MediaSlot::Decoded(i.clone())
         });
         let existing_sampled = prev.as_ref().is_some_and(|m| m.accent_sampled);
         let existing_accent = prev.and_then(|m| m.accent);
@@ -1646,22 +1648,54 @@ impl State {
         }
     }
 
-    fn refresh_ollama_models(&mut self) {
-        let Ok(client) = self.client.clone() else {
-            self.ollama_status = Some("HTTP client unavailable.".to_owned());
-            return;
-        };
+    fn spawn_client(
+        &self,
+        work: impl FnOnce(Client) -> StreamMsg + Send + 'static,
+    ) -> Result<(), &'static str> {
+        let client = self.client.clone().map_err(|_| "HTTP client unavailable.")?;
         let Some(waker) = self.waker.clone() else {
-            return;
+            return Err("");
         };
-        self.ollama_busy = true;
-        self.ollama_status = Some("Checking local Ollama…".to_owned());
         let tx = self.stream_tx.clone();
         std::thread::spawn(move || {
-            let res = client.list_ollama_models();
-            let _ = tx.send(StreamMsg::OllamaModels(res));
+            let _ = tx.send(work(client));
             waker();
         });
+        Ok(())
+    }
+
+    fn spawn_prefs(&self, work: impl FnOnce(&mut Prefs) + Send + 'static) {
+        let prefs = Arc::clone(&self.prefs);
+        std::thread::spawn(move || {
+            if let Ok(mut guard) = prefs.lock() {
+                work(&mut guard);
+            }
+        });
+    }
+
+    fn refresh_ollama_models(&mut self) {
+        match self.spawn_client(|c| StreamMsg::OllamaModels(c.list_ollama_models())) {
+            Ok(()) => {
+                self.ollama_busy = true;
+                self.ollama_status = Some("Checking local Ollama…".to_owned());
+            }
+            Err(msg) if !msg.is_empty() => self.ollama_status = Some(msg.to_owned()),
+            Err(_) => {}
+        }
+    }
+
+    fn check_for_updates(&mut self) {
+        if self.update_busy {
+            return;
+        }
+        match self.spawn_client(|c| StreamMsg::UpdateCheck(c.latest_release())) {
+            Ok(()) => {
+                self.update_busy = true;
+                self.update_status = Some("Checking GitHub releases…".to_owned());
+            }
+            Err(msg) if !msg.is_empty() => self.update_status = Some(msg.to_owned()),
+            Err(_) => {}
+        }
     }
 
     fn clear_app_cache(&mut self) {
@@ -1680,36 +1714,25 @@ impl State {
     fn update_settings(&mut self, mutate: impl FnOnce(&mut Settings)) {
         mutate(&mut self.settings);
         let snapshot = self.settings.clone();
-        let prefs = Arc::clone(&self.prefs);
-        std::thread::spawn(move || {
-            if let Ok(mut guard) = prefs.lock() {
-                let _ = guard.set(SETTINGS_KEY, &snapshot);
-            }
+        self.spawn_prefs(move |prefs| {
+            let _ = prefs.set(SETTINGS_KEY, &snapshot);
         });
     }
 
     fn clear_read_history(&mut self) {
         self.read_ids.clear();
-        let prefs = Arc::clone(&self.prefs);
-        std::thread::spawn(move || {
-            if let Ok(mut guard) = prefs.lock() {
-                let _ = guard.remove(READ_IDS_KEY);
-            }
+        self.spawn_prefs(|prefs| {
+            let _ = prefs.remove(READ_IDS_KEY);
         });
     }
 
     fn persist_session(&self, session: Option<Session>) {
-        let prefs = Arc::clone(&self.prefs);
-        std::thread::spawn(move || {
-            if let Ok(mut guard) = prefs.lock() {
-                match &session {
-                    Some(s) => {
-                        let _ = guard.set(SESSION_KEY, s);
-                    }
-                    None => {
-                        let _ = guard.remove(SESSION_KEY);
-                    }
-                }
+        self.spawn_prefs(move |prefs| match &session {
+            Some(s) => {
+                let _ = prefs.set(SESSION_KEY, s);
+            }
+            None => {
+                let _ = prefs.remove(SESSION_KEY);
             }
         });
     }
@@ -2997,6 +3020,78 @@ fn view_settings_panel(state: &State, panel_w: f32, system_dark: bool, p: &Palet
         None,
     );
 
+    let mut updates_actions = row()
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .items_center()
+        .child(pill_button(
+            "check-updates",
+            if state.update_busy { "Checking…" } else { "Check updates" },
+            false,
+            Some(p.accent),
+            p,
+            |s, tx| {
+                tx.instant();
+                s.check_for_updates();
+            },
+        ))
+        .child(pill_button(
+            "open-github",
+            "GitHub Repo",
+            false,
+            None,
+            p,
+            |_, tx| {
+                let _ = tx.open_url(GITHUB_REPO);
+            },
+        ));
+    if let Some(info) = &state.update_info {
+        let url = info.html_url.clone();
+        updates_actions = updates_actions.child(pill_button(
+            "download-update",
+            &format!("Download {}", info.tag_name),
+            true,
+            Some(p.ramps[3]),
+            p,
+            move |_, tx| {
+                let _ = tx.open_url(&url);
+            },
+        ));
+    }
+    if state.update_busy {
+        updates_actions = updates_actions.child(spinner(12.0, p.accent));
+    }
+    let mut updates_inner = col()
+        .w_full()
+        .padding(14.0)
+        .gap(10.0)
+        .radius(14.0)
+        .fill(p.surface2)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .child(text("UPDATES & ABOUT").font(TYPE_SECTION).color(p.subtle))
+                .child(spacer())
+                .child(
+                    text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .font(TYPE_META)
+                        .color(p.subtle),
+                ),
+        )
+        .child(updates_actions);
+    if let Some(status) = &state.update_status {
+        updates_inner = updates_inner.child(
+            text(status.as_str())
+                .font(TYPE_META)
+                .color(if state.update_info.is_some() { p.ramps[3] } else { p.muted })
+                .wrap()
+                .w_full(),
+        );
+    }
+    let updates_card = p.float_shadow(updates_inner, 2, None);
+
     let content = col()
         .w_full()
         .padding(16.0)
@@ -3009,11 +3104,12 @@ fn view_settings_panel(state: &State, panel_w: f32, system_dark: bool, p: &Palet
         .child(filters_card)
         .child(layout_card)
         .child(data_card)
+        .child(updates_card)
         .child(
             el().w_full()
                 .pt(2.0)
                 .center()
-                .child(text("HK").font(TYPE_META).color(p.subtle)),
+                .child(text(format!("HK · v{}", env!("CARGO_PKG_VERSION"))).font(TYPE_META).color(p.subtle)),
         );
 
     p.float_shadow(
@@ -4359,6 +4455,29 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         );
     }
 
+    if let Some(info) = &state.update_info {
+        let url = info.html_url.clone();
+        let label = if compact {
+            format!("↑ {}", info.tag_name)
+        } else {
+            format!("Update {}", info.tag_name)
+        };
+        sidebar_body = sidebar_body.child(
+            el().px(if compact { 6.0 } else { 8.0 })
+                .w_full()
+                .child(pill_button(
+                    "sidebar-update",
+                    &label,
+                    true,
+                    Some(p.ramps[3]),
+                    &p,
+                    move |_, tx| {
+                        let _ = tx.open_url(&url);
+                    },
+                )),
+        );
+    }
+
     if !compact {
         sidebar_body = sidebar_body.child(
             el().px(10.0).child(
@@ -5041,6 +5160,30 @@ fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
                 }
                 changed = true;
             }
+            StreamMsg::UpdateCheck(res) => {
+                state.update_busy = false;
+                match res {
+                    Ok(Some(info)) => {
+                        if hn::is_newer_version(&info.tag_name, env!("CARGO_PKG_VERSION")) {
+                            state.update_status = Some(format!("Update {} available", info.tag_name));
+                            state.update_info = Some(info);
+                        } else {
+                            state.update_info = None;
+                            state.update_status =
+                                Some(format!("Up to date (v{})", env!("CARGO_PKG_VERSION")));
+                        }
+                    }
+                    Ok(None) => {
+                        state.update_info = None;
+                        state.update_status =
+                            Some(format!("Up to date (v{})", env!("CARGO_PKG_VERSION")));
+                    }
+                    Err(err) => {
+                        state.update_status = Some(err);
+                    }
+                }
+                changed = true;
+            }
         }
     }
 
@@ -5077,433 +5220,9 @@ fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-fn solid_icon(r: u8, g: u8, b: u8) -> Pixels {
-    let mut buf = Vec::with_capacity(16 * 16 * 4);
-    for y in 0..16u8 {
-        for x in 0..16u8 {
-            let shade = ((x as u16 + y as u16) * 2) as u8;
-            buf.extend_from_slice(&[
-                r.saturating_add(shade / 3),
-                g.saturating_add(shade / 4),
-                b.saturating_add(shade / 2),
-                255,
-            ]);
-        }
-    }
-    Pixels::from_rgba(16, 16, buf)
-}
-
-fn sample_thumb(c0: [f32; 3], c1: [f32; 3]) -> Pixels {
-    let (w, h) = (480u32, 270u32);
-    let mut buf = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            let fx = x as f32 / w as f32;
-            let fy = y as f32 / h as f32;
-            let t = (fx * 0.65 + fy * 0.35).clamp(0.0, 1.0);
-            let wave = ((fx * 6.28).sin() * 0.5 + 0.5) * 0.14;
-            let ch = |i: usize| ((c0[i] * (1.0 - t) + c1[i] * t + wave * 40.0).clamp(0.0, 255.0)) as u8;
-            buf.extend_from_slice(&[ch(0), ch(1), ch(2), 255]);
-        }
-    }
-    Pixels::from_rgba(w, h, buf)
-}
-
-fn sample_stories(now: u64) -> (Vec<Item>, Vec<Item>) {
-    let stories = vec![
-        Item {
-            id: 101,
-            kind: "story".to_owned(),
-            title: "Building a native GPU reading desk in Rust without Chromium".to_owned(),
-            by: "viswajith".to_owned(),
-            url: Some("https://www.rust-lang.org/learn".to_owned()),
-            text: Some("Short note from the author.<p>Pure black background, vivid colors sampled directly from thumbnails, and on-demand reply threads.".to_owned()),
-            score: 412,
-            descendants: 128,
-            time: Some(now.saturating_sub(3 * 3600)),
-            kids: vec![201, 202],
-            deleted: false,
-            dead: false,
-        },
-        Item {
-            id: 102,
-            kind: "story".to_owned(),
-            title: "Show HN: Fast SQLite backups over object storage".to_owned(),
-            by: "alice".to_owned(),
-            url: Some("https://blog.example.com/sqlite-wal".to_owned()),
-            text: None,
-            score: 219,
-            descendants: 54,
-            time: Some(now.saturating_sub(7 * 3600)),
-            kids: Vec::new(),
-            deleted: false,
-            dead: false,
-        },
-        Item {
-            id: 103,
-            kind: "story".to_owned(),
-            title: "Ask HN: What tools quietly made your workday calmer this year?".to_owned(),
-            by: "mira".to_owned(),
-            url: None,
-            text: None,
-            score: 164,
-            descendants: 91,
-            time: Some(now.saturating_sub(86_400)),
-            kids: Vec::new(),
-            deleted: false,
-            dead: false,
-        },
-        Item {
-            id: 104,
-            kind: "story".to_owned(),
-            title: "Understanding modern GPU text rendering and subpixel contrast".to_owned(),
-            by: "devon".to_owned(),
-            url: Some("https://gfx.example.org/text".to_owned()),
-            text: None,
-            score: 305,
-            descendants: 72,
-            time: Some(now.saturating_sub(5 * 3600)),
-            kids: Vec::new(),
-            deleted: false,
-            dead: false,
-        },
-        Item {
-            id: 105,
-            kind: "story".to_owned(),
-            title: "Why simple caches beat clever distributed state for desktop apps".to_owned(),
-            by: "maya".to_owned(),
-            url: Some("https://notes.example.net/cache".to_owned()),
-            text: None,
-            score: 189,
-            descendants: 43,
-            time: Some(now.saturating_sub(11 * 3600)),
-            kids: Vec::new(),
-            deleted: false,
-            dead: false,
-        },
-        Item {
-            id: 106,
-            kind: "story".to_owned(),
-            title: "A field guide to calm, keyboard-first interfaces".to_owned(),
-            by: "leo".to_owned(),
-            url: Some("https://design.example.io/keys".to_owned()),
-            text: None,
-            score: 141,
-            descendants: 29,
-            time: Some(now.saturating_sub(18 * 3600)),
-            kids: Vec::new(),
-            deleted: false,
-            dead: false,
-        },
-    ];
-    let comments = vec![
-        Item {
-            id: 201,
-            kind: "comment".to_owned(),
-            title: String::new(),
-            by: "pat".to_owned(),
-            url: None,
-            text: Some("Threaded reply guides and vivid thumbnail accents pop cleanly on pure black.".to_owned()),
-            score: 0,
-            descendants: 0,
-            time: Some(now.saturating_sub(2 * 3600)),
-            kids: vec![301, 302],
-            deleted: false,
-            dead: false,
-        },
-        Item {
-            id: 202,
-            kind: "comment".to_owned(),
-            title: String::new(),
-            by: "sam".to_owned(),
-            url: None,
-            text: Some("Copy link, sorting, read badges, and collapsible replies make scanning threads effortless.".to_owned()),
-            score: 0,
-            descendants: 0,
-            time: Some(now.saturating_sub(42 * 60)),
-            kids: Vec::new(),
-            deleted: false,
-            dead: false,
-        },
-    ];
-    (stories, comments)
-}
-
-fn insert_sample_card(
-    state: &mut State,
-    id: u64,
-    px: Pixels,
-    summary: Option<&str>,
-    source: Option<&str>,
-) {
-    let accent = sample_dominant_color(&px);
-    state.cards.insert(
-        id,
-        CardMeta {
-            image: Some(MediaSlot::Direct(px)),
-            accent,
-            accent_sampled: true,
-            summary: summary.map(str::to_owned),
-            summary_source: source.map(str::to_owned),
-            done: true,
-        },
-    );
-}
-
-fn populate_cards(state: &mut State, open_first: bool) {
-    let now = 1_766_200_000;
-    state.now_secs = now;
-    let (stories, comments) = sample_stories(now);
-    state.bookmarks = vec![102];
-    state.read_ids.clear();
-    state.read_ids.insert(104);
-    state.settings = Settings::default();
-    state.story_ids = (101..125).collect();
-    state.stories_offset = stories.len();
-    state.stories = stories;
-    state.comment_ids = (201..213).collect();
-    state.comments_offset = comments.len();
-    state.comments = comments;
-    state.selected = open_first.then_some(0);
-    state.panel = if open_first { PanelMode::Story } else { PanelMode::None };
-    state.session = Some(Session {
-        username: "viswajith".to_owned(),
-        cookie: "user=demo".to_owned(),
-    });
-    state.upvoted_ids.insert(101);
-    state.expanded_replies.insert(201);
-    state.replies.insert(
-        201,
-        vec![
-            Item {
-                id: 301,
-                kind: "comment".to_owned(),
-                title: String::new(),
-                by: "viswajith".to_owned(),
-                url: None,
-                text: Some("Thanks! OP replies also get a subtle badge so answers stand out.".to_owned()),
-                score: 0,
-                descendants: 0,
-                time: Some(now.saturating_sub(90 * 60)),
-                kids: Vec::new(),
-                deleted: false,
-                dead: false,
-            },
-            Item {
-                id: 302,
-                kind: "comment".to_owned(),
-                title: String::new(),
-                by: "elena".to_owned(),
-                url: None,
-                text: Some("And replies only load when expanded — zero wasted requests.".to_owned()),
-                score: 0,
-                descendants: 0,
-                time: Some(now.saturating_sub(50 * 60)),
-                kids: Vec::new(),
-                deleted: false,
-                dead: false,
-            },
-        ],
-    );
-
-    insert_sample_card(
-        state,
-        101,
-        sample_thumb([82.0, 148.0, 255.0], [72.0, 232.0, 206.0]),
-        Some("Catppuccin Macchiato pastels over soft floating shadows — calm, colorful, readable, with login, upvotes, comments, and post creation."),
-        Some("excerpt"),
-    );
-    insert_sample_card(
-        state,
-        102,
-        sample_thumb([255.0, 140.0, 66.0], [244.0, 198.0, 72.0]),
-        Some("Incremental SQLite WAL snapshots streamed directly to S3-compatible buckets with low memory overhead."),
-        Some("excerpt"),
-    );
-    state.cards.insert(
-        103,
-        CardMeta {
-            image: None,
-            accent: None,
-            accent_sampled: true,
-            summary: None,
-            summary_source: Some("post".to_owned()),
-            done: true,
-        },
-    );
-    insert_sample_card(
-        state,
-        104,
-        sample_thumb([196.0, 122.0, 255.0], [255.0, 96.0, 144.0]),
-        None,
-        None,
-    );
-    insert_sample_card(
-        state,
-        105,
-        sample_thumb([62.0, 224.0, 186.0], [148.0, 228.0, 88.0]),
-        None,
-        None,
-    );
-    insert_sample_card(
-        state,
-        106,
-        sample_thumb([84.0, 210.0, 255.0], [122.0, 148.0, 255.0]),
-        None,
-        None,
-    );
-    state.favicons.insert("rust-lang.org".to_owned(), MediaSlot::Direct(solid_icon(255, 140, 66)));
-    state.favicons.insert("blog.example.com".to_owned(), MediaSlot::Direct(solid_icon(244, 198, 72)));
-    state.favicons.insert("news.ycombinator.com".to_owned(), MediaSlot::Direct(solid_icon(247, 118, 142)));
-    state.favicons.insert("gfx.example.org".to_owned(), MediaSlot::Direct(solid_icon(196, 122, 255)));
-    state.favicons.insert("notes.example.net".to_owned(), MediaSlot::Direct(solid_icon(62, 224, 186)));
-    state.favicons.insert("design.example.io".to_owned(), MediaSlot::Direct(solid_icon(84, 210, 255)));
-}
-
-fn scene_populated(state: &mut State) {
-    populate_cards(state, true);
-}
-
-fn scene_grid(state: &mut State) {
-    populate_cards(state, false);
-}
-
-fn scene_loading(state: &mut State) {
-    state.bookmarks.clear();
-    state.stories.clear();
-    state.comments.clear();
-    state.selected = None;
-    state.loading_stories = true;
-}
-
-fn scene_error(state: &mut State) {
-    state.bookmarks.clear();
-    state.selected = None;
-    state.panel = PanelMode::None;
-    state.stories_error = Some("dns error: failed to lookup address information".to_owned());
-}
-
-fn scene_login(state: &mut State) {
-    populate_cards(state, false);
-    state.session = None;
-    state.upvoted_ids.clear();
-    state.panel = PanelMode::Login;
-}
-
-fn scene_submit(state: &mut State) {
-    populate_cards(state, false);
-    state.panel = PanelMode::Submit;
-}
-
-fn scene_settings(state: &mut State) {
-    populate_cards(state, false);
-    state.settings = Settings::default();
-    state.panel = PanelMode::Settings;
-}
-
-fn scene_mono(state: &mut State) {
-    populate_cards(state, false);
-    state.settings = Settings {
-        theme: ThemePreset::Monochrome,
-        appearance: AppearanceMode::Dark,
-        color_from_images: false,
-        ..Settings::default()
-    };
-    state.panel = PanelMode::Settings;
-}
-
-fn scene_material(state: &mut State) {
-    populate_cards(state, true);
-    state.settings = Settings {
-        theme: ThemePreset::Material,
-        appearance: AppearanceMode::Light,
-        ..Settings::default()
-    };
-    state.panel = PanelMode::Story;
-}
-
-fn scene_hn(state: &mut State) {
-    populate_cards(state, true);
-    state.settings = Settings {
-        theme: ThemePreset::HackerNews,
-        appearance: AppearanceMode::Light,
-        ..Settings::default()
-    };
-    state.panel = PanelMode::Story;
-}
-
-fn scene_yt(state: &mut State) {
-    populate_cards(state, false);
-    state.settings = Settings {
-        theme: ThemePreset::YouTube,
-        appearance: AppearanceMode::Dark,
-        ..Settings::default()
-    };
-    state.panel = PanelMode::Settings;
-}
-
-fn scene_mono_dark(state: &mut State) {
-    populate_cards(state, true);
-    state.settings = Settings {
-        theme: ThemePreset::Monochrome,
-        appearance: AppearanceMode::Dark,
-        color_from_images: false,
-        ..Settings::default()
-    };
-    state.panel = PanelMode::Story;
-}
-
-fn scene_mono_light(state: &mut State) {
-    populate_cards(state, true);
-    state.settings = Settings {
-        theme: ThemePreset::Monochrome,
-        appearance: AppearanceMode::Light,
-        color_from_images: false,
-        ..Settings::default()
-    };
-    state.panel = PanelMode::Story;
-}
-
-fn scene_nord(state: &mut State) {
-    populate_cards(state, true);
-    state.settings = Settings {
-        theme: ThemePreset::Nord,
-        appearance: AppearanceMode::Dark,
-        ..Settings::default()
-    };
-    state.panel = PanelMode::Story;
-}
-
-fn scene_rose(state: &mut State) {
-    populate_cards(state, true);
-    state.settings = Settings {
-        theme: ThemePreset::RosePine,
-        appearance: AppearanceMode::Dark,
-        ..Settings::default()
-    };
-    state.panel = PanelMode::Story;
-}
-
 fn main() {
     let spec = AppSpec {
         min_size: Some((720.0, 520.0)),
-        scenes: &[
-            ("populated", scene_populated),
-            ("grid", scene_grid),
-            ("loading", scene_loading),
-            ("error", scene_error),
-            ("login", scene_login),
-            ("submit", scene_submit),
-            ("settings", scene_settings),
-            ("mono", scene_mono),
-            ("mono-dark", scene_mono_dark),
-            ("mono-light", scene_mono_light),
-            ("material", scene_material),
-            ("hn", scene_hn),
-            ("yt", scene_yt),
-            ("nord", scene_nord),
-            ("rose", scene_rose),
-        ],
         setup: Some(|state: &mut State, waker| {
             state.preview_req.set_waker(waker.clone());
             state.writes.set_waker(waker.clone());
@@ -5582,6 +5301,9 @@ fn main() {
             ollama_models: Vec::new(),
             ollama_busy: false,
             ollama_status: None,
+            update_busy: false,
+            update_info: None,
+            update_status: None,
             cache_status: None,
             stories_error: None,
             comments_error: None,
@@ -5609,6 +5331,7 @@ fn main() {
         handle.update(|state, tx| {
             tx.instant();
             state.load_feed(Feed::Top, false);
+            state.check_for_updates();
         })
     })
     .run();
@@ -5638,6 +5361,9 @@ mod tests {
         assert_eq!(mono.hash_color("alice"), mono.hash_color("bob"));
         assert!(!mono.shadows);
         assert_eq!(ThemePreset::ALL.len(), 15);
+        assert!(hn::is_newer_version("v0.2.0", "0.1.0"));
+        assert!(!hn::is_newer_version("v0.1.0", "0.1.0"));
+        assert!(!hn::is_newer_version("v0.1.0-rc1", "0.1.0"));
         let def = Settings::default();
         assert_eq!(def.appearance, AppearanceMode::System);
         assert!(def.show_thumbnails);

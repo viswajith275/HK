@@ -8,6 +8,35 @@ const API: &str = "https://hacker-news.firebaseio.com/v0";
 const SEARCH: &str = "https://hn.algolia.com/api/v1/search";
 const HN_WEB: &str = "https://news.ycombinator.com";
 const OLLAMA_BASE: &str = "http://127.0.0.1:11434";
+const GITHUB_REPO: &str = "https://github.com/viswajith275/HK";
+const GITHUB_LATEST_RELEASE: &str = "https://api.github.com/repos/viswajith275/HK/releases/latest";
+const GITHUB_TAGS: &str = "https://api.github.com/repos/viswajith275/HK/tags?per_page=1";
+
+/// Latest GitHub release metadata.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ReleaseInfo {
+    pub tag_name: String,
+    pub html_url: String,
+}
+
+pub fn is_newer_version(latest_tag: &str, current: &str) -> bool {
+    let parse = |s: &str| -> (Vec<u64>, bool) {
+        let trimmed = s.trim().trim_start_matches(['v', 'V']);
+        let (core, pre) = trimmed.split_once('-').map_or((trimmed, false), |(c, _)| (c, true));
+        let nums = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect();
+        (nums, pre)
+    };
+    let (mut l_nums, l_pre) = parse(latest_tag);
+    let (mut c_nums, c_pre) = parse(current);
+    let len = l_nums.len().max(c_nums.len());
+    l_nums.resize(len, 0);
+    c_nums.resize(len, 0);
+    match l_nums.cmp(&c_nums) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => c_pre && !l_pre,
+    }
+}
 
 /// Active Hacker News web session (only stores the session cookie, never the password).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -642,6 +671,47 @@ impl Client {
         Ok(parse_ollama_models(&body))
     }
 
+    /// Queries GitHub's latest release endpoint (falling back to tags if no release exists yet).
+    pub fn latest_release(&self) -> Result<Option<ReleaseInfo>, String> {
+        let resp = self
+            .http
+            .get(GITHUB_LATEST_RELEASE)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .map_err(|e| format!("Could not check updates: {e}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            let tags_resp = self
+                .http
+                .get(GITHUB_TAGS)
+                .header("Accept", "application/vnd.github+json")
+                .send()
+                .map_err(|e| format!("Could not check updates: {e}"))?;
+            if tags_resp.status() == reqwest::StatusCode::NOT_FOUND {
+                return Ok(None);
+            }
+            let tags_resp = tags_resp
+                .error_for_status()
+                .map_err(|e| format!("Could not check updates: {e}"))?;
+            #[derive(Deserialize)]
+            struct Tag {
+                name: String,
+            }
+            let tags = tags_resp
+                .json::<Vec<Tag>>()
+                .map_err(|e| format!("Invalid tags response: {e}"))?;
+            return Ok(tags.into_iter().next().map(|t| ReleaseInfo {
+                html_url: format!("{GITHUB_REPO}/releases/tag/{}", t.name),
+                tag_name: t.name,
+            }));
+        }
+        let info = resp
+            .error_for_status()
+            .map_err(|e| format!("Could not check updates: {e}"))?
+            .json::<ReleaseInfo>()
+            .map_err(|e| format!("Invalid release response: {e}"))?;
+        Ok(Some(info))
+    }
+
     /// Returns cached card preview and optionally upgrades summary using a local Ollama model.
     pub fn fetch_article_preview_with(
         &self,
@@ -676,13 +746,9 @@ impl Client {
             return model.clone();
         }
         let found = self
-            .local_http
-            .get(format!("{OLLAMA_BASE}/api/tags"))
-            .send()
-            .and_then(reqwest::blocking::Response::error_for_status)
+            .list_ollama_models()
             .ok()
-            .and_then(|resp| resp.text().ok())
-            .and_then(|body| pick_small_model(&body));
+            .and_then(|models| models.into_iter().next());
         if let Ok(mut cache) = self.cache.lock() {
             cache.ollama_model = Some((Instant::now(), found.clone()));
         }
@@ -754,10 +820,6 @@ pub fn parse_ollama_models(tags_json: &str) -> Vec<String> {
         .models
         .sort_by_key(|m| if m.size == 0 { u64::MAX } else { m.size });
     parsed.models.into_iter().map(|m| m.name).collect()
-}
-
-pub fn pick_small_model(tags_json: &str) -> Option<String> {
-    parse_ollama_models(tags_json).into_iter().next()
 }
 
 /// Extract a concise summary from `og:description`, `meta name="description"`, or leading `<p>` tags.
@@ -1244,12 +1306,11 @@ mod tests {
     #[test]
     fn picks_smallest_ollama_model() {
         let tags = r#"{"models":[{"name":"llama3:8b","size":4700000000},{"name":"qwen2.5:0.5b","size":390000000},{"name":"llama3.2:1b","size":1300000000}]}"#;
-        assert_eq!(pick_small_model(tags), Some("qwen2.5:0.5b".to_owned()));
         assert_eq!(
             parse_ollama_models(tags),
             vec!["qwen2.5:0.5b", "llama3.2:1b", "llama3:8b"]
         );
-        assert_eq!(pick_small_model(r#"{"models":[]}"#), None);
+        assert!(parse_ollama_models(r#"{"models":[]}"#).is_empty());
     }
 
     #[test]
