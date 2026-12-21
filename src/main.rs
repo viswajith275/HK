@@ -894,6 +894,7 @@ struct State {
     stories_error: Option<String>,
     comments_error: Option<String>,
     scroll_reader_top: bool,
+    scroll_settings_top: bool,
     scroll_list_key: Option<String>,
     stories_gen: Arc<AtomicU64>,
     comments_gen: Arc<AtomicU64>,
@@ -1627,6 +1628,7 @@ impl State {
 
     fn open_settings(&mut self) {
         self.panel = PanelMode::Settings;
+        self.scroll_settings_top = true;
         if self.ollama_models.is_empty() && !self.ollama_busy {
             self.refresh_ollama_models();
         }
@@ -4778,6 +4780,12 @@ fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
 
+    if state.scroll_settings_top {
+        state.scroll_settings_top = false;
+        tx.scroll_to_instant("settings-scroll", 0.0, 0.0);
+        changed = true;
+    }
+
     if let Some(key) = state.scroll_list_key.take() {
         tx.scroll_center_unless_visible_in("story-list", key);
         changed = true;
@@ -5566,6 +5574,7 @@ fn main() {
             stories_error: None,
             comments_error: None,
             scroll_reader_top: false,
+            scroll_settings_top: false,
             scroll_list_key: None,
             stories_gen: Arc::new(AtomicU64::new(0)),
             comments_gen: Arc::new(AtomicU64::new(0)),
