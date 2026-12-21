@@ -41,7 +41,7 @@
   <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/theme-catppuccin.png" alt="Catppuccin Macchiato theme" /><br />
-      <sub><strong>Catppuccin</strong> (default)</sub>
+      <sub><strong>Catppuccin</strong></sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/theme-hackernews.png" alt="Classic Hacker News theme" /><br />
@@ -103,10 +103,11 @@ Get-FileHash .\hk-<version>-windows-x86_64.exe -Algorithm SHA256
 - **Feeds & Search:** Top, Best, New, Ask HN, Show HN, Jobs, and Algolia search with sorting (`Rank` / `Points` / `Discussed`) and on-demand infinite scroll.
 - **Visual Cards & Side Panel:** High-resolution article thumbnails with fallback HTML `<img>` scanning, low-res filtering, and soft accent-matched gradient tiles when no image exists. Side panel hides empty thumbnail boxes.
 - **Image-Matched & Role Colors:** Saturation-weighted dominant color extracted from decoded thumbnails (plus dedicated customizable colors for Posts, Comments, Replies, and highlighted `OP` replies).
-- **15 Dual-Mode Themes:** Catppuccin (default), Hacker News, YouTube, GitHub, Gruvbox, Solarized, Everforest, Nord, Tokyo Night, Rosé Pine, Material, Monochrome, Paper, Ink, and Sage — with `System` / `Dark` / `Light` modes and layered floating shadows.
+- **15 Dual-Mode Themes:** Monochrome (default), Hacker News, YouTube, GitHub, Catppuccin, Material, Tokyo Night, Nord, Rosé Pine, Gruvbox, Solarized, Everforest, Paper, Ink, and Sage — with `System` / `Dark` / `Light` modes, perceptual gamma color blending, and layered floating shadows.
 - **Accounts & Write Actions:** Sign in to Hacker News, upvote stories & comments, submit new posts, comment, and reply inline.
 - **Local AI Summaries (Optional):** Automatically uses the smallest installed Ollama model on `127.0.0.1:11434` (or a model selected in Settings), falling back cleanly to article excerpts.
 - **Filters & Library:** Persistent `Bookmarks` (with JSON clipboard export), session `Upvoted` view, `Hide job posts` toggle, comma-separated keyword/domain muting, read tracking, and one-click cache clearing.
+- **Update Checker:** Checks GitHub Releases (`viswajith275/HK`) on launch and on demand in Settings, showing an unobtrusive update badge in the sidebar when a newer version is available.
 - **Smooth Native UI:** GPU-accelerated spring transitions, stepped skeleton shimmers, native platform scroll physics, and keyboard navigation.
 
 ## Keyboard Shortcuts
@@ -121,12 +122,27 @@ Get-FileHash .\hk-<version>-windows-x86_64.exe -Algorithm SHA256
 | `o` | Open article in browser |
 | `c` | Open HN discussion in browser |
 
+## Project Structure
+
+- `src/lib.rs` — library crate exports (`hn`, `state`, `theme`)
+- `src/hn.rs` — Hacker News Firebase API, Algolia search, web auth/posting, article metadata/image extraction, Ollama summarization, and GitHub release checks
+- `src/theme.rs` — 15 dual-mode themes, typography tokens, perceptual gamma blending, dominant color sampling, and thumbnail quality checks
+- `src/state.rs` — application state, pagination, sorting, filtering, bookmarks, and background task orchestration
+- `src/main.rs` — Rune GPU UI layout, side panels, keyboard shortcuts, and app entrypoint
+- `tests/` — unit and integration test suites (`hn_tests.rs`, `theme_tests.rs`, `state_tests.rs`)
+
 ## Build & Test
 
 ```sh
 cargo test --offline
 cargo build --offline --release
 ./target/release/hk
+```
+
+Capture live-feed theme screenshots into `assets/screenshots/`:
+
+```sh
+./scripts/capture-screenshots.sh
 ```
 
 On Linux, building from source needs these development packages (Debian/Ubuntu names):
@@ -136,22 +152,16 @@ sudo apt-get install -y libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
   libwayland-dev libgl1-mesa-dev libvulkan-dev libfontconfig1-dev pkg-config
 ```
 
-Headless preview scenes (`populated`, `grid`, `loading`, `error`, `login`, `submit`, `settings`, `mono`, `mono-dark`, `mono-light`, `material`, `hn`, `yt`, `nord`, `rose`):
-
-```sh
-./target/debug/hk --scene mono-dark --chrome --snap preview.png --size 1280x820 --theme dark
-```
-
 ## Releasing
 
 Releases are built by GitHub Actions and run **only when a `v*` tag is pushed**. Pushes to `main` and pull requests do not trigger a build.
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
-The workflow builds native packages for Windows (`.exe`), macOS Apple Silicon (`.dmg`) and Linux (`.deb`, `.AppImage`), writes a SHA-256 file for each, verifies the combined `SHA256SUMS`, and publishes everything to a GitHub Release with generated notes. Tags containing a hyphen (for example `v0.2.0-rc1`) are marked as pre-releases.
+The workflow builds native packages for Windows (`.exe`), macOS Apple Silicon (`.dmg`) and Linux (`.deb`, `.AppImage`) with bundled app icons, writes a SHA-256 file for each, verifies the combined `SHA256SUMS`, and publishes everything to a GitHub Release with generated notes. Tags containing a hyphen (for example `v0.2.0-rc1`) are marked as pre-releases.
 
 Package versions come from the tag, so keep `Cargo.toml` in sync with it.
 
@@ -159,7 +169,7 @@ Package versions come from the tag, so keep `Cargo.toml` in sync with it.
 
 - Passwords are entered in a zeroized masked `SecretInput` and are **never** written to disk or logged.
 - Only the Hacker News `user` session cookie is stored locally in app `Prefs` (`dev.hk.desktop`) when signed in; clicking **Sign out** removes it immediately.
-- External fetches are strictly limited to Hacker News APIs/forms, article metadata/images, favicons, and optional localhost Ollama (`127.0.0.1:11434`).
+- External network requests are limited to Hacker News APIs/forms, article metadata/images, favicons, GitHub Releases (for update checks), and optional localhost Ollama (`127.0.0.1:11434`).
 
 ## License
 
