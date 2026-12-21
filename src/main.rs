@@ -102,12 +102,12 @@ impl AppearanceMode {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum ThemePreset {
-    #[default]
     Catppuccin,
     HackerNews,
     YouTube,
     GitHub,
     Gruvbox,
+    #[default]
     Solarized,
     Everforest,
     Nord,
@@ -115,22 +115,17 @@ enum ThemePreset {
     RosePine,
     Material,
     Monochrome,
+    Paper,
+    Ink,
+    Sage,
 }
 
 impl ThemePreset {
-    const ALL: [Self; 12] = [
-        Self::Catppuccin,
-        Self::HackerNews,
-        Self::YouTube,
-        Self::GitHub,
-        Self::Gruvbox,
-        Self::Solarized,
-        Self::Everforest,
-        Self::Nord,
-        Self::TokyoNight,
-        Self::RosePine,
-        Self::Material,
-        Self::Monochrome,
+    const ALL: [Self; 15] = [
+        Self::Catppuccin, Self::HackerNews, Self::YouTube, Self::GitHub,
+        Self::Gruvbox, Self::Solarized, Self::Everforest, Self::Nord,
+        Self::TokyoNight, Self::RosePine, Self::Material, Self::Monochrome,
+        Self::Paper, Self::Ink, Self::Sage,
     ];
 
     fn label(self) -> &'static str {
@@ -147,6 +142,9 @@ impl ThemePreset {
             Self::RosePine => "Rosé Pine",
             Self::Material => "Material",
             Self::Monochrome => "Monochrome",
+            Self::Paper => "Paper",
+            Self::Ink => "Ink",
+            Self::Sage => "Sage",
         }
     }
 
@@ -164,6 +162,9 @@ impl ThemePreset {
             Self::RosePine => "Warm muted",
             Self::Material => "Tonal M3",
             Self::Monochrome => "Pure neutral",
+            Self::Paper => "Quiet editorial",
+            Self::Ink => "Minimal contrast",
+            Self::Sage => "Soft natural",
         }
     }
 }
@@ -219,7 +220,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             appearance: AppearanceMode::System,
-            theme: ThemePreset::Catppuccin,
+            theme: ThemePreset::Monochrome,
             floating_shadows: true,
             color_from_images: true,
             show_thumbnails: true,
@@ -243,13 +244,12 @@ fn story_visible(story: &Item, mode: &Mode, hide_jobs: bool, muted_terms: &str) 
     if muted_terms.trim().is_empty() {
         return true;
     }
-    let title_lower = story.title.to_ascii_lowercase();
-    let domain_lower = story.domain().to_ascii_lowercase();
+    let searchable = format!("{} {} {}", story.title, story.domain(), story.text.as_deref().unwrap_or("")).to_ascii_lowercase();
     !muted_terms
         .split(',')
         .map(|term| term.trim().to_ascii_lowercase())
         .filter(|term| !term.is_empty())
-        .any(|term| title_lower.contains(&term) || domain_lower.contains(&term))
+        .any(|term| searchable.contains(&term))
 }
 
 fn bookmarks_export_json(ids: &[u64]) -> String {
@@ -289,6 +289,12 @@ impl Palette {
         let transparent = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
         let (canvas, surface1, surface2, surface3, text, muted, subtle, accent, accent_bg, danger, ramps) =
             match (preset, dark) {
+                (ThemePreset::Paper, true) => ("#25231f", "#302e29", "#393730", "#48453c", "#eee9dc", "#c3bcad", "#918a7d", "#d6b779", "#49402e", "#d98272", ["#8aa9bb", "#82aaa2", "#91a88b", "#a7a878", "#d6b779", "#cf9872", "#d98272", "#ad91ac"]),
+                (ThemePreset::Paper, false) => ("#e9e4d8", "#f4f0e6", "#fffdf7", "#ded8ca", "#302f2b", "#625f57", "#827e74", "#876b3e", "#e9dfca", "#a4473f", ["#426b85", "#39776f", "#4c7564", "#64733e", "#876b3e", "#9a5a36", "#a4473f", "#76557e"]),
+                (ThemePreset::Ink, true) => ("#101214", "#171a1d", "#1e2226", "#2b3035", "#e7e9eb", "#a7adb3", "#747c84", "#8ab4d6", "#273743", "#df827b", ["#8ab4d6", "#83b9b2", "#8cb9a1", "#a9bb88", "#d5b77c", "#d29a76", "#df827b", "#b7a0cf"]),
+                (ThemePreset::Ink, false) => ("#e6e8e9", "#f2f3f3", "#ffffff", "#d9dddf", "#24282b", "#555e63", "#747e84", "#386b87", "#dce7ec", "#a4443f", ["#386b87", "#34766d", "#46775c", "#65763e", "#8a6c32", "#995a35", "#a4443f", "#71587d"]),
+                (ThemePreset::Sage, true) => ("#202622", "#29312b", "#313b34", "#404b43", "#e3e9df", "#b1bbae", "#818d80", "#9fbc91", "#354b3b", "#db8880", ["#8cacc0", "#83b8a4", "#82b59a", "#9fbc91", "#c9b77e", "#cf987e", "#db8880", "#b99bb7"]),
+                (ThemePreset::Sage, false) => ("#e6e9df", "#f0f3e9", "#fbfcf7", "#d9dfd2", "#303a32", "#5e6c60", "#7c897c", "#557b5b", "#dce8d9", "#a44c49", ["#426b85", "#39766d", "#3e7659", "#557b5b", "#8b7138", "#9b5b39", "#a44c49", "#765a7c"]),
                 // Catppuccin Macchiato (dark) / Latte (light)
                 (ThemePreset::Catppuccin, true) => (
                     "#181926", "#1e2030", "#24273a", "#363a4f", "#cad3f5", "#a5adcb", "#6e738d",
@@ -3348,6 +3354,7 @@ fn story_card(index: usize, story: &Item, thumb_h: f32, state: &State, p: &Palet
             .font(TYPE_META)
             .color(accent)
             .truncate()
+            .grow(1.0)
             .shrink(),
     );
     if saved || visited {
@@ -3433,7 +3440,35 @@ fn story_card(index: usize, story: &Item, thumb_h: f32, state: &State, p: &Palet
                         ),
                 ),
         );
-    p.float_shadow(card, if active { 3 } else { 2 }, active.then_some(accent))
+    let card = p.float_shadow(card, if active { 3 } else { 2 }, active.then_some(accent));
+    card
+}
+
+fn spotlight_card(index: usize, story: &Item, state: &State, p: &Palette) -> El {
+    let accent = p.post_color(story.domain(), state.cards.get(&story.id));
+    let meta = state.cards.get(&story.id);
+    let favicon = state.favicons.get(story.domain());
+    let selected = state.selected == Some(index);
+    let title_style = TextStyle::new(23.0 + state.settings.font_scale.delta(), 750.0)
+        .lh(29.0 + state.settings.font_scale.delta());
+    p.float_shadow(
+        col().key(format!("spotlight-{}", story.id)).w_full().gap(12.0)
+            .padding(14.0).radius(18.0)
+            .fill(p.mix(p.surface1, accent, if p.dark { 0.07 } else { 0.04 }))
+            .hover_fill(p.surface2).cursor(Cursor::Pointer)
+            .on_press(move |s: &mut State, _tx: &mut Tx| s.select_story(index))
+            .child(row().w_full().gap(8.0).items_center()
+                .child(text("SPOTLIGHT").font(TYPE_SECTION).color(accent))
+                .child(spacer())
+                .child(text(story_kicker(story)).font(TYPE_META).color(p.subtle).truncate()))
+            .child(thumbnail_el(story, meta, favicon, accent, if state.settings.compact_cards { 150.0 } else { 220.0 }, 12.0, selected, p))
+            .child(text(story.title.as_str()).font(title_style).color(p.text).wrap().max_lines(3).w_full())
+            .child(row().w_full().gap(8.0).items_center()
+                .child(text(format!("▲ {} points", story.score)).font(TYPE_META).color(accent))
+                .child(text(format!("{} comments", story.descendants)).font(TYPE_META).color(p.subtle))
+                .child(text(hn::relative_time(story.time, state.now_secs)).font(TYPE_META).color(p.subtle))),
+        2, selected.then_some(accent),
+    )
 }
 
 fn render_comment_node(
@@ -4541,7 +4576,13 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
                 ),
         );
     } else {
-        let mut idx = 0;
+        let has_spotlight = visible_stories.len() > 1;
+        if has_spotlight {
+            let &(orig_idx, story) = &visible_stories[0];
+            grid_rows = grid_rows.child(spotlight_card(orig_idx, story, state, &p));
+        }
+        let start = usize::from(has_spotlight);
+        let mut idx = start;
         while idx < visible_stories.len() {
             let mut line = row()
                 .key(format!("feed-row-{idx}"))
@@ -5575,13 +5616,13 @@ mod tests {
         let mono = Palette::for_preset(true, ThemePreset::Monochrome, false, false);
         assert_eq!(mono.hash_color("alice"), mono.hash_color("bob"));
         assert!(!mono.shadows);
-        assert_eq!(ThemePreset::ALL.len(), 12);
+        assert_eq!(ThemePreset::ALL.len(), 15);
         let def = Settings::default();
         assert_eq!(def.appearance, AppearanceMode::System);
         assert!(def.show_thumbnails);
         assert!(def.floating_shadows);
         assert!(def.color_from_images);
-        assert_eq!(def.theme, ThemePreset::Catppuccin);
+        assert_eq!(def.theme, ThemePreset::Monochrome);
     }
 
     #[test]
@@ -5629,6 +5670,9 @@ mod tests {
         assert!(story_visible(&job, &Mode::Feed(Feed::Top), false, ""));
         assert!(!story_visible(&story, &Mode::Feed(Feed::Top), false, "crypto, pdf"));
         assert!(!story_visible(&story, &Mode::Feed(Feed::Top), false, "example.org"));
+        let mut body_story = story.clone();
+        body_story.text = Some("A detailed discussion of database systems".to_owned());
+        assert!(!story_visible(&body_story, &Mode::Feed(Feed::Top), false, "database"));
         assert!(story_visible(&story, &Mode::Feed(Feed::Top), false, "rust"));
     }
 

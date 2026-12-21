@@ -35,7 +35,7 @@
 
 ### More Themes
 
-12 handcrafted dual-mode themes (24 Light &amp; Dark palettes) included out of the box.
+15 dual-mode themes, including new minimal Paper, Ink, and Sage palettes.
 
 <table>
   <tr>
@@ -103,7 +103,7 @@ Get-FileHash .\hk-<version>-windows-x86_64.exe -Algorithm SHA256
 - **Feeds & Search:** Top, Best, New, Ask HN, Show HN, Jobs, and Algolia search with sorting (`Rank` / `Points` / `Discussed`) and on-demand infinite scroll.
 - **Visual Cards & Side Panel:** High-resolution article thumbnails with fallback HTML `<img>` scanning, low-res filtering, and soft accent-matched gradient tiles when no image exists. Side panel hides empty thumbnail boxes.
 - **Image-Matched & Role Colors:** Saturation-weighted dominant color extracted from decoded thumbnails (plus dedicated customizable colors for Posts, Comments, Replies, and highlighted `OP` replies).
-- **12 Dual-Mode Themes:** Catppuccin (default), Hacker News, YouTube, GitHub, Gruvbox, Solarized, Everforest, Nord, Tokyo Night, Rosé Pine, Material, and Monochrome — with `System` / `Dark` / `Light` modes and layered floating shadows.
+- **15 Dual-Mode Themes:** Catppuccin (default), Hacker News, YouTube, GitHub, Gruvbox, Solarized, Everforest, Nord, Tokyo Night, Rosé Pine, Material, Monochrome, Paper, Ink, and Sage — with `System` / `Dark` / `Light` modes and layered floating shadows.
 - **Accounts & Write Actions:** Sign in to Hacker News, upvote stories & comments, submit new posts, comment, and reply inline.
 - **Local AI Summaries (Optional):** Automatically uses the smallest installed Ollama model on `127.0.0.1:11434` (or a model selected in Settings), falling back cleanly to article excerpts.
 - **Filters & Library:** Persistent `Bookmarks` (with JSON clipboard export), session `Upvoted` view, `Hide job posts` toggle, comma-separated keyword/domain muting, read tracking, and one-click cache clearing.
