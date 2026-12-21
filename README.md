@@ -70,6 +70,34 @@
   </tr>
 </table>
 
+## Download
+
+Grab the latest build for your platform from the [Releases](../../releases/latest) page.
+
+| Platform | File | Notes |
+| --- | --- | --- |
+| Windows (x86_64) | `hk-<version>-windows-x86_64.exe` | Standalone executable. SmartScreen may warn on first run: **More info → Run anyway**. |
+| macOS (Apple Silicon) | `hk-<version>-macos-arm64.dmg` | Drag **hk** to Applications. Ad-hoc signed, not notarized: right-click → **Open** on first launch. |
+| Linux (x86_64) | `hk_<version>_amd64.deb` | `sudo apt install ./hk_<version>_amd64.deb` (Debian, Ubuntu and derivatives). |
+| Linux (x86_64) | `hk-<version>-linux-x86_64.AppImage` | `chmod +x` the file and run it. Needs system GL/Vulkan, Wayland or X11, and fontconfig libraries. |
+
+### Verify downloads
+
+Every file has a matching `.sha256`, and the release includes a combined `SHA256SUMS`. Download the files you want plus `SHA256SUMS`, then:
+
+```sh
+# Linux
+sha256sum -c SHA256SUMS --ignore-missing
+
+# macOS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+```powershell
+# Windows (PowerShell): compare against the matching line in SHA256SUMS
+Get-FileHash .\hk-<version>-windows-x86_64.exe -Algorithm SHA256
+```
+
 ## Features
 
 - **Feeds & Search:** Top, Best, New, Ask HN, Show HN, Jobs, and Algolia search with sorting (`Rank` / `Points` / `Discussed`) and on-demand infinite scroll.
@@ -101,11 +129,31 @@ cargo build --offline --release
 ./target/release/hk
 ```
 
+On Linux, building from source needs these development packages (Debian/Ubuntu names):
+
+```sh
+sudo apt-get install -y libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+  libwayland-dev libgl1-mesa-dev libvulkan-dev libfontconfig1-dev pkg-config
+```
+
 Headless preview scenes (`populated`, `grid`, `loading`, `error`, `login`, `submit`, `settings`, `mono`, `mono-dark`, `mono-light`, `material`, `hn`, `yt`, `nord`, `rose`):
 
 ```sh
 ./target/debug/hk --scene mono-dark --chrome --snap preview.png --size 1280x820 --theme dark
 ```
+
+## Releasing
+
+Releases are built by GitHub Actions and run **only when a `v*` tag is pushed**. Pushes to `main` and pull requests do not trigger a build.
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The workflow builds native packages for Windows (`.exe`), macOS Apple Silicon (`.dmg`) and Linux (`.deb`, `.AppImage`), writes a SHA-256 file for each, verifies the combined `SHA256SUMS`, and publishes everything to a GitHub Release with generated notes. Tags containing a hyphen (for example `v0.2.0-rc1`) are marked as pre-releases.
+
+Package versions come from the tag, so keep `Cargo.toml` in sync with it.
 
 ## Privacy
 
