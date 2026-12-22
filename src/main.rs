@@ -7,8 +7,9 @@ use rune::color::Color;
 use rune::prefs::Prefs;
 use rune::tok::{TextStyle, motion};
 use rune::{
-    App, AppSpec, Chrome, Cursor, Cx, El, ImageCache, Key, KeyEvent, ScrollSpec, SecretInput,
-    SurfaceFit, TextEdit, Transition, Tx, col, el, row, secret_input, spacer, text, text_input,
+    App, AppSpec, Chrome, Cursor, Cx, El, Icon, ImageCache, Key, KeyEvent, ScrollSpec,
+    SecretInput, SurfaceFit, TextEdit, Transition, Tx, col, el, icon, row, secret_input, spacer,
+    text, text_input,
 };
 use std::sync::atomic::Ordering;
 
@@ -48,20 +49,22 @@ fn skeleton_bar(width: Option<f32>, height: f32, radius: f32, phase: f32, p: &Pa
     }
 }
 
+static HK_LOGO_ICON: Icon = Icon {
+    name: "hk-logo",
+    view: 24.0,
+    body: r#"<path d="M5.8 5.8V18.2M18.2 5.8V18.2M5.8 13.4L12 7.8L18.2 13.4" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 fn hn_logo(size: f32, p: &Palette) -> El {
-    let badge_bg = p.ramps[5];
-    let ink = if p.dark { p.canvas } else { p.surface2 };
+    let badge_bg = if p.dark { p.surface2 } else { p.text };
+    let ink = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
     let logo = el()
         .size(size, size)
         .radius((size * 0.28).round())
         .fill(badge_bg)
         .center()
-        .child(
-            text("HK")
-                .font(TextStyle::new((size * 0.44).round(), 800.0).tracking(-0.3))
-                .color(ink),
-        );
-    p.float_shadow(logo, 1, Some(badge_bg))
+        .child(icon(&HK_LOGO_ICON, size).color(ink));
+    p.float_shadow(logo, 1, None)
 }
 
 fn upvote_chip(
@@ -1418,6 +1421,12 @@ fn comment_skeletons(count: usize, p: &Palette) -> El {
     })
 }
 
+static FOR_YOU_ICON: Icon = Icon {
+    name: "for-you",
+    view: 24.0,
+    body: r#"<path d="M10.4 3.4C11.2 8.1 13.9 10.8 18.6 11.6C13.9 12.4 11.2 15.1 10.4 19.8C9.6 15.1 6.9 12.4 2.2 11.6C6.9 10.8 9.6 8.1 10.4 3.4Z" fill="currentColor"/><path d="M18.6 2.8C19.0 4.6 19.9 5.5 21.7 5.9C19.9 6.3 19.0 7.2 18.6 9.0C18.2 7.2 17.3 6.3 15.5 5.9C17.3 5.5 18.2 4.6 18.6 2.8Z" fill="currentColor" opacity="0.72"/>"#,
+};
+
 fn for_you_nav(state: &State, compact: bool, p: &Palette) -> El {
     let active = state.mode == Mode::ForYou;
     let enabled = state.settings.recommendations_enabled;
@@ -1443,14 +1452,14 @@ fn for_you_nav(state: &State, compact: bool, p: &Palette) -> El {
         p.subtle
     };
     let dot_bg = if active {
-        badge_accent
+        if p.dark { p.surface1 } else { p.text }
     } else if enabled {
         p.mix(p.surface1, badge_accent, if p.dark { 0.24 } else { 0.12 })
     } else {
         p.surface2
     };
     let dot_ink = if active {
-        if p.dark { p.canvas } else { p.surface2 }
+        Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
     } else if enabled {
         badge_accent
     } else {
@@ -1477,15 +1486,11 @@ fn for_you_nav(state: &State, compact: bool, p: &Palette) -> El {
             state.show_for_you();
         })
         .child(
-            el().size(if compact { 16.0 } else { 20.0 }, if compact { 16.0 } else { 20.0 })
-                .radius(if compact { 5.0 } else { 6.0 })
+            el().size(if compact { 18.0 } else { 22.0 }, if compact { 18.0 } else { 22.0 })
+                .radius(if compact { 5.0 } else { 7.0 })
                 .fill(dot_bg)
                 .center()
-                .child(
-                    text("✦")
-                        .font(TextStyle::new(if compact { 9.0 } else { 11.0 }, 700.0))
-                        .color(dot_ink),
-                ),
+                .child(icon(&FOR_YOU_ICON, if compact { 11.0 } else { 14.0 }).color(dot_ink)),
         )
         .child(
             text("For You")
