@@ -172,6 +172,53 @@ impl FontScale {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecStrategy {
+    #[default]
+    Balanced,
+    InterestMatch,
+    FreshAndTop,
+    Discovery,
+}
+
+impl RecStrategy {
+    pub const ALL: [Self; 4] = [
+        Self::Balanced,
+        Self::InterestMatch,
+        Self::FreshAndTop,
+        Self::Discovery,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Balanced => "Balanced",
+            Self::InterestMatch => "Topic match",
+            Self::FreshAndTop => "Fresh & top",
+            Self::Discovery => "Discovery",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecStrictness {
+    Broad,
+    #[default]
+    Balanced,
+    Strict,
+}
+
+impl RecStrictness {
+    pub const ALL: [Self; 3] = [Self::Broad, Self::Balanced, Self::Strict];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Broad => "Broad",
+            Self::Balanced => "Balanced",
+            Self::Strict => "Strict",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -189,6 +236,13 @@ pub struct Settings {
     pub reply_color: usize,
     pub hide_jobs: bool,
     pub muted_terms: String,
+    pub recommendations_enabled: bool,
+    pub rec_strategy: RecStrategy,
+    pub rec_strictness: RecStrictness,
+    pub rec_use_reads: bool,
+    pub rec_use_content: bool,
+    pub rec_diversify: bool,
+    pub rec_window_days: u32,
 }
 
 impl Default for Settings {
@@ -208,6 +262,13 @@ impl Default for Settings {
             reply_color: 7,
             hide_jobs: false,
             muted_terms: String::new(),
+            recommendations_enabled: true,
+            rec_strategy: RecStrategy::Balanced,
+            rec_strictness: RecStrictness::Balanced,
+            rec_use_reads: true,
+            rec_use_content: true,
+            rec_diversify: true,
+            rec_window_days: 45,
         }
     }
 }
@@ -408,7 +469,6 @@ impl Palette {
         p
     }
 
-    /// Theme-aware hover color (brightens in dark mode, gently deepens in light mode).
     pub fn hover_surface(&self, base: Color, accent: Option<Color>) -> Color {
         if self.dark {
             match accent {
@@ -446,7 +506,6 @@ impl Palette {
         self.ramps[idx % self.ramps.len()]
     }
 
-    /// Dedicated highlight color for OP (original poster) comments, distinct from comments/replies.
     pub fn op_color(&self) -> Color {
         if self.preset == ThemePreset::Monochrome {
             return self.text;
@@ -458,7 +517,6 @@ impl Palette {
         }
     }
 
-    /// Multi-layer ambient + key drop shadow for a borderless floating feel.
     pub fn float_shadow(&self, el: rune::El, level: u8, glow: Option<Color>) -> rune::El {
         if !self.shadows {
             return el;
@@ -543,7 +601,6 @@ impl Palette {
         self.ramps[hash as usize % self.ramps.len()]
     }
 
-    /// Readable accent derived from explicit user swatch, thumbnail image, or theme ramp.
     pub fn post_color(&self, domain: &str, meta: Option<&CardMeta>) -> Color {
         if let Some(idx) = self.post_color_idx {
             return self.ramps[idx % self.ramps.len()];

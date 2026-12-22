@@ -81,6 +81,7 @@
 - **Accounts & Write Actions:** Cookie-only Hacker News sign-in (via zeroized `SecretInput`), upvote/unvote stories and comments, submit new posts, post top-level comments, and reply inline.
 - **Local AI Summaries (Optional):** Connects to local Ollama (`127.0.0.1:11434`), automatically picking the smallest installed model (or a chosen model in Settings) and falling back cleanly to article excerpts.
 - **Filters, Library & Cache:** Persistent `Bookmarks` (with JSON clipboard export), session `Upvoted` view, `Hide job posts` toggle, comma-separated keyword/domain muting, `Read` history tracking & clearing, in-memory API/preview/favicon caching, and one-click `Clear cache`.
+- **Private For You Feed:** Optional on-device recommendations use locally stored story metadata, summaries, discussions, and weighted bookmarks, upvotes, reads, and negative feedback via a local BM25-style TF-IDF + Rocchio centroid ranker with domain diversity. Configure ranking focus, relevance threshold, history window, signal sources, and profile resets in Settings; personal signals never leave your device.
 - **Update Checker:** Checks GitHub Releases (`viswajith275/HK`) on launch and on demand in Settings (`UPDATES & ABOUT`), showing an update indicator in the sidebar when a newer version is available and linking directly to the GitHub repository.
 - **Smooth Native UI:** GPU-accelerated spring transitions, stepped skeleton shimmers, loading spinners, native platform scroll physics, and keyboard navigation.
 

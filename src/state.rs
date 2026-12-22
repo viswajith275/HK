@@ -1,4 +1,5 @@
 use crate::hn::{self, ArticlePreview, Client, Feed, Item, ReleaseInfo, Session};
+use crate::recommend::{ProfileStats, RankConfig, Signal, Store, StoryText};
 use crate::theme::{Settings, sample_dominant_color};
 use rune::color::Color;
 use rune::prefs::Prefs;
@@ -77,6 +78,7 @@ pub enum Mode {
     Search(String),
     Bookmarks,
     Upvoted,
+    ForYou,
 }
 
 impl Mode {
@@ -86,6 +88,7 @@ impl Mode {
             Self::Search(query) => format!("Search: {query}"),
             Self::Bookmarks => "Bookmarks".to_owned(),
             Self::Upvoted => "Upvoted".to_owned(),
+            Self::ForYou => "For You".to_owned(),
         }
     }
 }
@@ -201,6 +204,17 @@ pub struct State {
     pub query: TextEdit,
     pub bookmarks: Vec<u64>,
     pub read_ids: HashSet<u64>,
+    pub recommendation_store: Option<Store>,
+    pub recommendation_error: Option<String>,
+    pub recommendation_stats: ProfileStats,
+    pub recommendation_candidates: Vec<Item>,
+    pub recommendation_reasons: HashMap<u64, String>,
+    pub recommendation_details: HashMap<u64, String>,
+    pub recommendation_topics: HashMap<u64, String>,
+    pub more_like_ids: HashSet<u64>,
+    pub dismissed_ids: HashSet<u64>,
+    pub clear_bookmarks_confirm: bool,
+    pub clear_personalized_confirm: bool,
     pub copied_story_id: Option<u64>,
     pub selected: Option<usize>,
     pub panel: PanelMode,
@@ -272,6 +286,26 @@ impl State {
         let settings = prefs.get::<Settings>(SETTINGS_KEY).unwrap_or_default();
         let muted_terms_edit = TextEdit::new(&settings.muted_terms);
         let session = prefs.get::<Session>(SESSION_KEY);
+        let recommendation_store = Store::open(
+            prefs
+                .path()
+                .and_then(|path| path.parent())
+                .map(|dir| dir.join("recommendations.sqlite3"))
+                .as_deref(),
+        )
+        .ok();
+        let recommendation_stats = recommendation_store
+            .as_ref()
+            .and_then(|s| s.stats().ok())
+            .unwrap_or_default();
+        let dismissed_ids = recommendation_store
+            .as_ref()
+            .and_then(|s| s.signal_ids(Signal::Dismiss).ok())
+            .unwrap_or_default();
+        let more_like_ids = recommendation_store
+            .as_ref()
+            .and_then(|s| s.signal_ids(Signal::MoreLikeThis).ok())
+            .unwrap_or_default();
         let read_ids: HashSet<u64> = prefs
             .get::<Vec<u64>>(READ_IDS_KEY)
             .unwrap_or_default()
@@ -295,6 +329,17 @@ impl State {
             query: TextEdit::new(""),
             bookmarks,
             read_ids,
+            recommendation_store,
+            recommendation_error: None,
+            recommendation_stats,
+            recommendation_candidates: Vec::new(),
+            recommendation_reasons: HashMap::new(),
+            recommendation_details: HashMap::new(),
+            recommendation_topics: HashMap::new(),
+            more_like_ids,
+            dismissed_ids,
+            clear_bookmarks_confirm: false,
+            clear_personalized_confirm: false,
             copied_story_id: None,
             selected: None,
             panel: PanelMode::None,
@@ -368,7 +413,8 @@ impl State {
     }
 
     pub fn has_more_stories(&self) -> bool {
-        !matches!(self.mode, Mode::Search(_)) && self.stories_offset < self.story_ids.len()
+        !matches!(self.mode, Mode::Search(_) | Mode::ForYou)
+            && self.stories_offset < self.story_ids.len()
     }
 
     pub fn has_more_comments(&self) -> bool {
@@ -413,6 +459,12 @@ impl State {
             self.read_ids.remove(&oldest);
         }
         let ids: Vec<u64> = self.read_ids.iter().copied().collect();
+        if let Some(story) = self.stories.iter().find(|story| story.id == id).cloned() {
+            self.save_recommendation_story(&story);
+            if let Some(store) = self.recommendation_store.as_mut() {
+                let _ = store.record(id, Signal::Read, self.now_secs as i64);
+            }
+        }
         let prefs = Arc::clone(&self.prefs);
         self.writes.request(ids, move |ids| {
             prefs
@@ -421,6 +473,289 @@ impl State {
                 .set(READ_IDS_KEY, &ids)
                 .map_err(|error| error.to_string())
         });
+    }
+
+    pub fn refresh_recommendation_stats(&mut self) {
+        if let Some(store) = self.recommendation_store.as_ref()
+            && let Ok(stats) = store.stats()
+        {
+            self.recommendation_stats = stats;
+        }
+    }
+
+    pub fn save_recommendation_story(&mut self, story: &Item) {
+        if let Some(store) = self.recommendation_store.as_mut() {
+            if let Err(error) = store.save_item(story, self.now_secs as i64) {
+                self.recommendation_error = Some(error.to_string());
+            }
+            if self.bookmarks.contains(&story.id) {
+                let _ = store.record(story.id, Signal::Bookmark, self.now_secs as i64);
+            }
+            if self.read_ids.contains(&story.id) {
+                let _ = store.record(story.id, Signal::Read, self.now_secs as i64);
+            }
+            self.refresh_recommendation_stats();
+            return;
+        }
+        if !self
+            .recommendation_candidates
+            .iter()
+            .any(|item| item.id == story.id)
+        {
+            self.recommendation_candidates.push(story.clone());
+            if self.recommendation_candidates.len() > 2000 {
+                self.recommendation_candidates.remove(0);
+            }
+        }
+    }
+
+    pub fn save_recommendation_stories(&mut self, items: &[Item]) {
+        if items.is_empty() {
+            return;
+        }
+        if let Some(store) = self.recommendation_store.as_mut() {
+            if let Err(error) = store.save_items(items, self.now_secs as i64) {
+                self.recommendation_error = Some(error.to_string());
+            }
+            self.refresh_recommendation_stats();
+            return;
+        }
+        for story in items {
+            if !self
+                .recommendation_candidates
+                .iter()
+                .any(|item| item.id == story.id)
+            {
+                self.recommendation_candidates.push(story.clone());
+            }
+        }
+        if self.recommendation_candidates.len() > 2000 {
+            let extra = self.recommendation_candidates.len() - 2000;
+            self.recommendation_candidates.drain(0..extra);
+        }
+    }
+
+    pub fn update_recommendation_summary(&mut self, id: u64, summary: &str) {
+        if let Some(store) = self.recommendation_store.as_mut() {
+            let _ = store.update_summary(id, summary, self.now_secs as i64);
+        }
+    }
+
+    pub fn show_for_you(&mut self) {
+        self.mode = Mode::ForYou;
+        self.stories_error = None;
+        self.stories.clear();
+        self.story_ids.clear();
+        self.selected = None;
+        if !self.settings.recommendations_enabled {
+            self.loading_stories = false;
+            return;
+        }
+        let Some(store) = self.recommendation_store.as_ref() else {
+            self.recommendation_error =
+                Some("Local recommendation storage is unavailable.".to_owned());
+            self.loading_stories = false;
+            return;
+        };
+        if let Ok(stats) = store.stats() {
+            self.recommendation_stats = stats;
+        }
+        let mut candidates = store.cached_items(2000).unwrap_or_default();
+        for story in &self.recommendation_candidates {
+            if !candidates.iter().any(|cached| cached.id == story.id) {
+                candidates.push(story.clone());
+            }
+        }
+        let excluded: HashSet<u64> = self
+            .read_ids
+            .iter()
+            .copied()
+            .chain(self.bookmarks.iter().copied())
+            .chain(self.upvoted_ids.iter().copied())
+            .chain(self.dismissed_ids.iter().copied())
+            .collect();
+        let story_texts: Vec<StoryText> = candidates
+            .iter()
+            .map(|s| {
+                let mut st = StoryText::from_item(s);
+                if let Some(meta) = self.cards.get(&s.id)
+                    && let Some(sum) = meta.summary.as_deref()
+                {
+                    st.summary = sum.to_owned();
+                }
+                st
+            })
+            .collect();
+        let cfg = RankConfig::from_settings(&self.settings, self.now_secs as i64);
+        match store.recommend_with(&story_texts, &excluded, 60, cfg) {
+            Ok(suggestions) => {
+                self.recommendation_reasons = suggestions
+                    .iter()
+                    .map(|s| (s.id, s.reason.clone()))
+                    .collect();
+                self.recommendation_details = suggestions
+                    .iter()
+                    .map(|s| (s.id, s.detail.clone()))
+                    .collect();
+                self.recommendation_topics = suggestions
+                    .iter()
+                    .filter_map(|s| s.recurring_topic.clone().map(|t| (s.id, t)))
+                    .collect();
+                let mut ordered = suggestions;
+                if let Some(pos) = ordered.iter().position(|s| s.recurring_topic.is_some())
+                    && pos > 0
+                {
+                    let pick = ordered.remove(pos);
+                    ordered.insert(0, pick);
+                }
+                self.story_ids = ordered.iter().map(|s| s.id).collect();
+                self.stories = ordered
+                    .iter()
+                    .filter_map(|s| candidates.iter().find(|i| i.id == s.id).cloned())
+                    .collect();
+                let items = self.stories.clone();
+                self.request_favicons_for(&items);
+                self.request_card_previews(&items, self.next_stories_gen());
+                self.loading_stories = false;
+            }
+            Err(error) => {
+                self.recommendation_error = Some(error.to_string());
+                self.stories_error = Some(error.to_string());
+                self.loading_stories = false;
+            }
+        }
+    }
+
+    pub fn reset_recommendation_profile(&mut self) {
+        if let Some(store) = self.recommendation_store.as_mut() {
+            if let Err(error) = store.clear_signals() {
+                self.recommendation_error = Some(error.to_string());
+                return;
+            }
+        }
+        self.dismissed_ids.clear();
+        self.more_like_ids.clear();
+        self.recommendation_reasons.clear();
+        self.recommendation_details.clear();
+        self.recommendation_topics.clear();
+        self.refresh_recommendation_stats();
+        self.cache_status =
+            Some("Reset recommendation profile (cached stories and bookmarks kept).".to_owned());
+        if self.mode == Mode::ForYou {
+            self.show_for_you();
+        }
+    }
+
+    pub fn clear_personalized_data(&mut self) {
+        if let Some(store) = self.recommendation_store.as_mut() {
+            if let Err(error) = store.clear() {
+                self.recommendation_error = Some(error.to_string());
+                return;
+            }
+        }
+        self.bookmarks.clear();
+        self.read_ids.clear();
+        self.upvoted_ids.clear();
+        self.dismissed_ids.clear();
+        self.more_like_ids.clear();
+        self.recommendation_reasons.clear();
+        self.recommendation_details.clear();
+        self.recommendation_topics.clear();
+        self.recommendation_candidates.clear();
+        self.recommendation_stats = ProfileStats::default();
+        self.clear_bookmarks_confirm = false;
+        self.spawn_prefs(|prefs| {
+            let _ = prefs.remove(BOOKMARKS_KEY);
+            let _ = prefs.remove(READ_IDS_KEY);
+        });
+        self.cache_status = Some(
+            "Cleared bookmarks, reading history, cached stories, and recommendation signals."
+                .to_owned(),
+        );
+        if self.mode == Mode::ForYou {
+            self.show_for_you();
+        }
+    }
+
+    pub fn recommendation_feedback(&mut self, id: u64, signal: Signal) {
+        if signal == Signal::Dismiss {
+            self.dismissed_ids.insert(id);
+        } else if signal == Signal::MoreLikeThis {
+            self.more_like_ids.insert(id);
+        }
+        if let Some(store) = self.recommendation_store.as_mut() {
+            if let Err(error) = store.record(id, signal, self.now_secs as i64) {
+                self.recommendation_error = Some(error.to_string());
+            }
+        }
+        self.refresh_recommendation_stats();
+    }
+
+    pub fn forget_recommendation_signal(&mut self, id: u64, signal: Signal) {
+        if signal == Signal::Dismiss {
+            self.dismissed_ids.remove(&id);
+        } else if signal == Signal::MoreLikeThis {
+            self.more_like_ids.remove(&id);
+        }
+        if let Some(store) = self.recommendation_store.as_mut() {
+            if let Err(error) = store.forget(id, signal) {
+                self.recommendation_error = Some(error.to_string());
+            }
+        }
+        self.refresh_recommendation_stats();
+    }
+
+    pub fn toggle_more_like_this(&mut self, id: u64) {
+        if self.more_like_ids.contains(&id) {
+            self.forget_recommendation_signal(id, Signal::MoreLikeThis);
+        } else {
+            if let Some(story) = self.stories.iter().find(|s| s.id == id).cloned() {
+                self.save_recommendation_story(&story);
+            }
+            self.forget_recommendation_signal(id, Signal::LessLikeThis);
+            self.recommendation_feedback(id, Signal::MoreLikeThis);
+        }
+    }
+
+    pub fn hide_recommendation_item(&mut self, id: u64, signal: Signal) {
+        self.recommendation_feedback(id, signal);
+        if self.mode == Mode::ForYou {
+            if let Some(pos) = self.stories.iter().position(|s| s.id == id) {
+                self.stories.remove(pos);
+                self.story_ids.retain(|&sid| sid != id);
+                self.recommendation_reasons.remove(&id);
+                self.recommendation_details.remove(&id);
+                self.recommendation_topics.remove(&id);
+                if let Some(sel) = self.selected {
+                    if sel == pos {
+                        self.selected = None;
+                        if self.panel == PanelMode::Story {
+                            self.panel = PanelMode::None;
+                        }
+                    } else if sel > pos {
+                        self.selected = Some(sel - 1);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn save_recommendation_discussion(&mut self, id: u64, comments: &[Item]) {
+        let text = comments
+            .iter()
+            .filter_map(|comment| comment.text.as_deref())
+            .map(hn::plain_text)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        if text.is_empty() {
+            return;
+        }
+        if let Some(store) = self.recommendation_store.as_mut() {
+            if let Err(error) = store.set_discussion(id, &text, self.now_secs as i64) {
+                self.recommendation_error = Some(error.to_string());
+            }
+        }
     }
 
     pub fn load_feed(&mut self, feed: Feed, force: bool) {
@@ -447,9 +782,7 @@ impl State {
                 return;
             }
         };
-        if !force
-            && let Some(ids) = client.cached_feed_ids(feed)
-        {
+        if !force && let Some(ids) = client.cached_feed_ids(feed) {
             self.story_ids = ids;
             self.loading_stories = false;
             let first_end = STORIES_PAGE.min(self.story_ids.len());
@@ -568,9 +901,7 @@ impl State {
                 return;
             }
         };
-        if !force
-            && let Some(story) = client.cached_item(story_id)
-        {
+        if !force && let Some(story) = client.cached_item(story_id) {
             let ids = story.kids;
             let end = COMMENTS_PAGE.min(ids.len());
             if end == 0 {
@@ -816,13 +1147,21 @@ impl State {
     }
 
     pub fn store_card_meta(&mut self, story_id: u64, preview: ArticlePreview) {
-        let image = preview
-            .image
-            .and_then(|bytes| self.image_cache.as_ref().map(|c| MediaSlot::Decoded(c.load(bytes))));
+        let image = preview.image.and_then(|bytes| {
+            self.image_cache
+                .as_ref()
+                .map(|c| MediaSlot::Decoded(c.load(bytes)))
+        });
         let sampled_px = image.as_ref().and_then(MediaSlot::pixels);
         let accent_sampled = sampled_px.is_some();
         let sampled_accent = sampled_px.and_then(sample_dominant_color);
         let prev = self.cards.remove(&story_id);
+        if preview.summary.is_some()
+            && prev.as_ref().and_then(|m| m.summary.as_deref()) != preview.summary.as_deref()
+            && let Some(summary) = preview.summary.as_deref()
+        {
+            self.update_recommendation_summary(story_id, summary);
+        }
         let existing_img = prev.as_ref().and_then(|m| m.image.as_ref()).map(|m| {
             let MediaSlot::Decoded(i) = m;
             MediaSlot::Decoded(i.clone())
@@ -1017,6 +1356,7 @@ impl State {
             }
             Mode::Bookmarks => self.show_bookmarks(),
             Mode::Upvoted => self.show_upvoted(),
+            Mode::ForYou => self.show_for_you(),
         }
     }
 
@@ -1073,7 +1413,10 @@ impl State {
         &self,
         work: impl FnOnce(Client) -> StreamMsg + Send + 'static,
     ) -> Result<(), &'static str> {
-        let client = self.client.clone().map_err(|_| "HTTP client unavailable.")?;
+        let client = self
+            .client
+            .clone()
+            .map_err(|_| "HTTP client unavailable.")?;
         let Some(waker) = self.waker.clone() else {
             return Err("");
         };
@@ -1140,8 +1483,42 @@ impl State {
         });
     }
 
+    pub fn clear_bookmarks(&mut self) {
+        self.bookmarks.clear();
+        self.clear_bookmarks_confirm = false;
+        if let Some(store) = self.recommendation_store.as_mut() {
+            let _ = store.db_clear_bookmarks();
+        }
+        self.refresh_recommendation_stats();
+        self.spawn_prefs(|prefs| {
+            let _ = prefs.remove(BOOKMARKS_KEY);
+        });
+        self.cache_status = Some("Cleared all bookmarks.".to_owned());
+        if self.mode == Mode::Bookmarks {
+            self.story_ids.clear();
+            self.stories.clear();
+            self.stories_offset = 0;
+            self.selected = None;
+            if self.panel == PanelMode::Story {
+                self.panel = PanelMode::None;
+            }
+            self.comment_ids.clear();
+            self.comments_offset = 0;
+            self.comments.clear();
+            self.comments_error = None;
+            self.loading_comments = false;
+            self.loading_preview = false;
+        } else if self.mode == Mode::ForYou {
+            self.show_for_you();
+        }
+    }
+
     pub fn clear_read_history(&mut self) {
         self.read_ids.clear();
+        if let Some(store) = self.recommendation_store.as_mut() {
+            let _ = store.db_clear_reads();
+        }
+        self.refresh_recommendation_stats();
         self.spawn_prefs(|prefs| {
             let _ = prefs.remove(READ_IDS_KEY);
         });
@@ -1389,6 +1766,7 @@ impl State {
         };
         if let Some(index) = self.bookmarks.iter().position(|saved| *saved == id) {
             self.bookmarks.remove(index);
+            self.forget_recommendation_signal(id, Signal::Bookmark);
             if self.mode == Mode::Bookmarks {
                 self.stories.remove(sel);
                 self.story_ids.retain(|&saved| saved != id);
@@ -1408,6 +1786,11 @@ impl State {
             }
         } else {
             self.bookmarks.push(id);
+            if let Some(story) = self.stories.get(sel).cloned() {
+                self.save_recommendation_story(&story);
+            }
+            self.forget_recommendation_signal(id, Signal::LessLikeThis);
+            self.recommendation_feedback(id, Signal::Bookmark);
         }
         let ids = self.bookmarks.clone();
         let prefs = Arc::clone(&self.prefs);

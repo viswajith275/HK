@@ -48,7 +48,6 @@ fn skeleton_bar(width: Option<f32>, height: f32, radius: f32, phase: f32, p: &Pa
     }
 }
 
-/// Crisp geometric HK emblem (rounded mark in theme brand color with floating shadow).
 fn hn_logo(size: f32, p: &Palette) -> El {
     let badge_bg = p.ramps[5];
     let ink = if p.dark { p.canvas } else { p.surface2 };
@@ -740,6 +739,196 @@ fn local_model_card(state: &State, p: &Palette) -> El {
     p.float_shadow(card, 2, None)
 }
 
+fn recommendations_card(state: &State, p: &Palette) -> El {
+    let strategy_row = RecStrategy::ALL.into_iter().fold(
+        row().w_full().gap(6.0).flex_wrap(),
+        |r, strategy| {
+            let active = state.settings.rec_strategy == strategy;
+            let key = match strategy {
+                RecStrategy::Balanced => "rec-strat-balanced",
+                RecStrategy::InterestMatch => "rec-strat-topic",
+                RecStrategy::FreshAndTop => "rec-strat-fresh",
+                RecStrategy::Discovery => "rec-strat-discovery",
+            };
+            r.child(pill_button(
+                key,
+                strategy.label(),
+                active,
+                Some(p.accent),
+                p,
+                move |s, tx| {
+                    tx.instant();
+                    s.update_settings(|st| st.rec_strategy = strategy);
+                    if s.mode == Mode::ForYou {
+                        s.show_for_you();
+                    }
+                },
+            ))
+        },
+    );
+
+    let strictness_row = RecStrictness::ALL.into_iter().fold(
+        row().w_full().gap(6.0).flex_wrap(),
+        |r, level| {
+            let active = state.settings.rec_strictness == level;
+            let key = match level {
+                RecStrictness::Broad => "rec-strict-broad",
+                RecStrictness::Balanced => "rec-strict-balanced",
+                RecStrictness::Strict => "rec-strict-strict",
+            };
+            r.child(pill_button(
+                key,
+                level.label(),
+                active,
+                Some(p.accent),
+                p,
+                move |s, tx| {
+                    tx.instant();
+                    s.update_settings(|st| st.rec_strictness = level);
+                    if s.mode == Mode::ForYou {
+                        s.show_for_you();
+                    }
+                },
+            ))
+        },
+    );
+
+    let window_row = [(14u32, "14 days", "rec-win-14"), (45, "45 days", "rec-win-45"), (90, "90 days", "rec-win-90")]
+        .into_iter()
+        .fold(row().w_full().gap(6.0).flex_wrap(), |r, (days, label, key)| {
+            let active = state.settings.rec_window_days == days;
+            r.child(pill_button(
+                key,
+                label,
+                active,
+                Some(p.accent),
+                p,
+                move |s, tx| {
+                    tx.instant();
+                    s.update_settings(|st| st.rec_window_days = days);
+                    if s.mode == Mode::ForYou {
+                        s.show_for_you();
+                    }
+                },
+            ))
+        });
+
+    let stats = state.recommendation_stats;
+    let stats_line = if stats.more_like > 0 {
+        format!(
+            "{} indexed · {} saved · {} upvoted · {} liked · {} read",
+            stats.stories, stats.bookmarks, stats.upvotes, stats.more_like, stats.reads
+        )
+    } else {
+        format!(
+            "{} indexed · {} saved · {} upvoted · {} read",
+            stats.stories, stats.bookmarks, stats.upvotes, stats.reads
+        )
+    };
+
+    p.float_shadow(
+        col()
+            .w_full()
+            .padding(14.0)
+            .gap(10.0)
+            .radius(14.0)
+            .fill(p.surface2)
+            .child(text("FOR YOU").font(TYPE_SECTION).color(p.subtle))
+            .child(setting_toggle_row(
+                "opt-recommendations",
+                "Local recommendations",
+                state.settings.recommendations_enabled,
+                p,
+                |s| {
+                    s.update_settings(|st| {
+                        st.recommendations_enabled = !st.recommendations_enabled
+                    });
+                    if s.mode == Mode::ForYou {
+                        s.show_for_you();
+                    }
+                },
+            ))
+            .child(
+                col()
+                    .w_full()
+                    .gap(5.0)
+                    .child(text("Ranking focus").font(TYPE_LABEL).color(p.text))
+                    .child(strategy_row),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .gap(5.0)
+                    .child(text("Minimum relevance").font(TYPE_LABEL).color(p.text))
+                    .child(strictness_row),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .gap(5.0)
+                    .child(text("History window").font(TYPE_LABEL).color(p.text))
+                    .child(window_row),
+            )
+            .child(setting_toggle_row(
+                "opt-rec-reads",
+                "Use reading history",
+                state.settings.rec_use_reads,
+                p,
+                |s| {
+                    s.update_settings(|st| st.rec_use_reads = !st.rec_use_reads);
+                    if s.mode == Mode::ForYou {
+                        s.show_for_you();
+                    }
+                },
+            ))
+            .child(setting_toggle_row(
+                "opt-rec-content",
+                "Use summaries & comments",
+                state.settings.rec_use_content,
+                p,
+                |s| {
+                    s.update_settings(|st| st.rec_use_content = !st.rec_use_content);
+                    if s.mode == Mode::ForYou {
+                        s.show_for_you();
+                    }
+                },
+            ))
+            .child(setting_toggle_row(
+                "opt-rec-diversify",
+                "Limit repeated domains",
+                state.settings.rec_diversify,
+                p,
+                |s| {
+                    s.update_settings(|st| st.rec_diversify = !st.rec_diversify);
+                    if s.mode == Mode::ForYou {
+                        s.show_for_you();
+                    }
+                },
+            ))
+            .child(
+                row()
+                    .w_full()
+                    .pt(2.0)
+                    .gap(8.0)
+                    .items_center()
+                    .child(text(stats_line).font(TYPE_META).color(p.subtle).wrap().grow(1.0).shrink())
+                    .child(pill_button(
+                        "reset-rec-profile",
+                        "Reset profile",
+                        false,
+                        Some(p.danger),
+                        p,
+                        |s, tx| {
+                            tx.instant();
+                            s.reset_recommendation_profile();
+                        },
+                    )),
+            ),
+        2,
+        None,
+    )
+}
+
 fn view_settings_panel(state: &State, panel_w: f32, system_dark: bool, p: &Palette) -> El {
     let preview_dark = state.settings.appearance.is_dark(system_dark);
     let topbar = p.float_shadow(
@@ -932,6 +1121,43 @@ fn view_settings_panel(state: &State, panel_w: f32, system_dark: bool, p: &Palet
                     },
                 ))
                 .child(pill_button(
+                    "clear-bookmarks",
+                    &if state.clear_bookmarks_confirm {
+                        "Confirm: clear bookmarks".to_owned()
+                    } else {
+                        format!("Clear bookmarks ({})", state.bookmarks.len())
+                    },
+                    state.clear_bookmarks_confirm,
+                    Some(p.danger),
+                    p,
+                    |s, tx| {
+                        tx.instant();
+                        if s.clear_bookmarks_confirm {
+                            s.clear_bookmarks();
+                        } else if s.bookmarks.is_empty() && s.recommendation_stats.bookmarks == 0 {
+                            s.cache_status = Some("No bookmarks to clear.".to_owned());
+                        } else {
+                            s.clear_bookmarks_confirm = true;
+                            s.cache_status = Some(
+                                "Click again to remove all saved bookmarks and bookmark signals."
+                                    .to_owned(),
+                            );
+                        }
+                    },
+                ))
+                .child(pill_button(
+                    "clear-personalized",
+                    if state.clear_personalized_confirm { "Confirm: delete personal data" } else { "Clear personalized data" },
+                    state.clear_personalized_confirm,
+                    Some(p.danger),
+                    p,
+                    |s, tx| {
+                        tx.instant();
+                        if s.clear_personalized_confirm { s.clear_personalized_confirm = false; s.clear_personalized_data(); }
+                        else { s.clear_personalized_confirm = true; s.cache_status = Some("This removes bookmarks, read history, cached stories, and recommendation signals. Settings and sign-in stay.".to_owned()); }
+                    },
+                ))
+                .child(pill_button(
                     "export-bookmarks",
                     "Export bookmarks",
                     false,
@@ -1093,6 +1319,7 @@ fn view_settings_panel(state: &State, panel_w: f32, system_dark: bool, p: &Palet
         .child(themes_card)
         .child(role_colors_card(state, p))
         .child(local_model_card(state, p))
+        .child(recommendations_card(state, p))
         .child(filters_card)
         .child(layout_card)
         .child(data_card)
@@ -1189,6 +1416,91 @@ fn comment_skeletons(count: usize, p: &Palette) -> El {
             .child(skeleton_bar(Some(0.76), 12.0, 5.0, phase + 0.12, p));
         list.child(p.float_shadow(item, 2, None))
     })
+}
+
+fn for_you_nav(state: &State, compact: bool, p: &Palette) -> El {
+    let active = state.mode == Mode::ForYou;
+    let enabled = state.settings.recommendations_enabled;
+    let badge_accent = if p.preset == ThemePreset::Monochrome {
+        p.accent
+    } else {
+        p.ramps[5]
+    };
+    let bg = if active {
+        p.mix(p.surface2, badge_accent, if p.dark { 0.24 } else { 0.12 })
+    } else if enabled {
+        p.mix(p.surface2, badge_accent, if p.dark { 0.10 } else { 0.05 })
+    } else {
+        p.surface2
+    };
+    let hover_bg = p.hover_surface(bg, enabled.then_some(badge_accent));
+    let press_bg = p.press_surface(bg, enabled.then_some(badge_accent));
+    let ink = if active {
+        badge_accent
+    } else if enabled {
+        p.text
+    } else {
+        p.subtle
+    };
+    let dot_bg = if active {
+        badge_accent
+    } else if enabled {
+        p.mix(p.surface1, badge_accent, if p.dark { 0.24 } else { 0.12 })
+    } else {
+        p.surface2
+    };
+    let dot_ink = if active {
+        if p.dark { p.canvas } else { p.surface2 }
+    } else if enabled {
+        badge_accent
+    } else {
+        p.subtle
+    };
+    let card = row()
+        .key("for-you")
+        .role("button")
+        .label("For You")
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .w_full()
+        .h(if compact { 28.0 } else { 36.0 })
+        .px(10.0)
+        .gap(8.0)
+        .items_center()
+        .radius(11.0)
+        .fill(bg)
+        .hover_fill(hover_bg)
+        .press_fill(press_bg)
+        .press_scale(0.97)
+        .motion(motion::SNAPPY)
+        .on_press(|state: &mut State, _tx: &mut Tx| {
+            state.show_for_you();
+        })
+        .child(
+            el().size(if compact { 16.0 } else { 20.0 }, if compact { 16.0 } else { 20.0 })
+                .radius(if compact { 5.0 } else { 6.0 })
+                .fill(dot_bg)
+                .center()
+                .child(
+                    text("✦")
+                        .font(TextStyle::new(if compact { 9.0 } else { 11.0 }, 700.0))
+                        .color(dot_ink),
+                ),
+        )
+        .child(
+            text("For You")
+                .font(TYPE_LABEL)
+                .color(ink)
+                .truncate()
+                .shrink(),
+        )
+        .child(spacer())
+        .child(
+            text(if enabled { "" } else { "Off" })
+                .font(TYPE_META)
+                .color(p.subtle),
+        );
+    p.float_shadow(card, if active { 2 } else { 1 }, (active && enabled).then_some(badge_accent))
 }
 
 fn nav_row(
@@ -1364,7 +1676,6 @@ fn thumbnail_el(
         return p.float_shadow(loading, 0, None);
     }
 
-    // Blended image-free gradient tile (no summary text, no low-res image).
     let kicker = story_kicker(story);
     let grad_top = p.mix(p.surface2, accent, if p.dark { 0.16 } else { 0.18 });
     let grad_bot = p.mix(p.surface1, accent, if p.dark { 0.05 } else { 0.06 });
@@ -1485,7 +1796,7 @@ fn story_card(index: usize, story: &Item, thumb_h: f32, state: &State, p: &Palet
     if show_thumbs {
         card = card.child(thumbnail_el(story, meta, fav, accent, thumb_h, 10.0, active, p).key("thumb"));
     }
-    let card = card.child(
+    let mut card = card.child(
         row()
             .key("meta")
             .w_full()
@@ -1533,8 +1844,93 @@ fn story_card(index: usize, story: &Item, thumb_h: f32, state: &State, p: &Palet
                         ),
                 ),
         );
-    let card = p.float_shadow(card, if active { 3 } else { 2 }, active.then_some(accent));
-    card
+    if state.mode == Mode::ForYou {
+        let sid = story.id;
+        let reason_text = state
+            .recommendation_reasons
+            .get(&sid)
+            .map(String::as_str)
+            .unwrap_or("Recommended locally");
+        let liked = state.more_like_ids.contains(&sid);
+        let more_btn = row()
+            .key(format!("rec-more-{sid}"))
+            .role("button")
+            .label("More like this")
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .h(20.0)
+            .px(6.0)
+            .items_center()
+            .radius(5.0)
+            .fill(if liked {
+                p.mix(p.surface2, accent, if p.dark { 0.24 } else { 0.16 })
+            } else {
+                p.surface2
+            })
+            .hover_fill(p.hover_surface(p.surface2, Some(accent)))
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                tx.instant();
+                s.toggle_more_like_this(sid);
+            })
+            .child(
+                text(if liked { "More ✓" } else { "More" })
+                    .font(TYPE_META)
+                    .color(if liked { accent } else { p.subtle }),
+            );
+        let less_btn = row()
+            .key(format!("rec-less-{sid}"))
+            .role("button")
+            .label("Less like this")
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .h(20.0)
+            .px(6.0)
+            .items_center()
+            .radius(5.0)
+            .fill(p.surface2)
+            .hover_fill(p.surface3)
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                tx.instant();
+                s.hide_recommendation_item(sid, hk::recommend::Signal::LessLikeThis);
+            })
+            .child(text("Less").font(TYPE_META).color(p.subtle));
+        let dismiss_btn = row()
+            .key(format!("rec-dismiss-{sid}"))
+            .role("button")
+            .label("Dismiss")
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .h(20.0)
+            .px(6.0)
+            .items_center()
+            .radius(5.0)
+            .fill(p.surface2)
+            .hover_fill(p.hover_surface(p.surface2, Some(p.danger)))
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                tx.instant();
+                s.hide_recommendation_item(sid, hk::recommend::Signal::Dismiss);
+            })
+            .child(text("×").font(TYPE_META).color(p.subtle));
+        card = card.child(
+            row()
+                .key("rec-footer")
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(
+                    text(reason_text)
+                        .font(TYPE_META)
+                        .color(accent)
+                        .truncate()
+                        .grow(1.0)
+                        .shrink(),
+                )
+                .child(more_btn)
+                .child(less_btn)
+                .child(dismiss_btn),
+        );
+    }
+    p.float_shadow(card, if active { 3 } else { 2 }, active.then_some(accent))
 }
 
 fn spotlight_card(index: usize, story: &Item, state: &State, p: &Palette) -> El {
@@ -1542,26 +1938,142 @@ fn spotlight_card(index: usize, story: &Item, state: &State, p: &Palette) -> El 
     let meta = state.cards.get(&story.id);
     let favicon = state.favicons.get(story.domain());
     let selected = state.selected == Some(index);
+    let saved = state.bookmarks.contains(&story.id);
+    let visited = state.read_ids.contains(&story.id);
+    let upvoted = state.upvoted_ids.contains(&story.id);
+    let voting = state.voting_ids.contains(&story.id);
+    let shown_score = story.score.saturating_add(u32::from(upvoted));
     let title_style = TextStyle::new(23.0 + state.settings.font_scale.delta(), 750.0)
         .lh(29.0 + state.settings.font_scale.delta());
-    p.float_shadow(
-        col().key(format!("spotlight-{}", story.id)).w_full().gap(12.0)
-            .padding(14.0).radius(18.0)
-            .fill(p.mix(p.surface1, accent, if p.dark { 0.07 } else { 0.04 }))
-            .hover_fill(p.surface2).cursor(Cursor::Pointer)
-            .on_press(move |s: &mut State, _tx: &mut Tx| s.select_story(index))
-            .child(row().w_full().gap(8.0).items_center()
-                .child(text("SPOTLIGHT").font(TYPE_SECTION).color(accent))
-                .child(spacer())
-                .child(text(story_kicker(story)).font(TYPE_META).color(p.subtle).truncate()))
-            .child(thumbnail_el(story, meta, favicon, accent, if state.settings.compact_cards { 150.0 } else { 220.0 }, 12.0, selected, p))
-            .child(text(story.title.as_str()).font(title_style).color(p.text).wrap().max_lines(3).w_full())
-            .child(row().w_full().gap(8.0).items_center()
-                .child(text(format!("▲ {} points", story.score)).font(TYPE_META).color(accent))
+    let kicker_label = if state.mode == Mode::ForYou {
+        match state.recommendation_topics.get(&story.id) {
+            Some(topic) => format!("OFTEN READ · {}", topic.to_ascii_uppercase()),
+            None => "FOR YOU PICK".to_owned(),
+        }
+    } else {
+        "SPOTLIGHT".to_owned()
+    };
+    let mut header = row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(text(kicker_label).font(TYPE_SECTION).color(accent));
+    if saved {
+        header = header.child(text("Saved").font(TYPE_META).color(p.accent));
+    } else if visited {
+        header = header.child(text("Read").font(TYPE_META).color(p.subtle));
+    }
+    header = header
+        .child(spacer())
+        .child(text(story_kicker(story)).font(TYPE_META).color(p.subtle).truncate());
+
+    let mut card = col()
+        .key(format!("spotlight-{}", story.id))
+        .role("button")
+        .label(story.title.clone())
+        .focusable(true)
+        .w_full()
+        .gap(12.0)
+        .padding(14.0)
+        .radius(18.0)
+        .fill(p.mix(p.surface1, accent, if p.dark { 0.07 } else { 0.04 }))
+        .hover_fill(p.surface2)
+        .press_fill(p.surface3)
+        .cursor(Cursor::Pointer)
+        .on_press(move |s: &mut State, _tx: &mut Tx| s.select_story(index))
+        .child(header);
+    if state.settings.show_thumbnails {
+        card = card.child(thumbnail_el(
+            story,
+            meta,
+            favicon,
+            accent,
+            if state.settings.compact_cards { 150.0 } else { 220.0 },
+            12.0,
+            selected,
+            p,
+        ));
+    }
+    card = card
+        .child(text(story.title.as_str()).font(title_style).color(p.text).wrap().max_lines(3).w_full())
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(upvote_chip(
+                    format!("vote-spotlight-{}", story.id),
+                    format!("▲ {shown_score}"),
+                    upvoted,
+                    voting,
+                    p,
+                    {
+                        let id = story.id;
+                        move |s| s.toggle_upvote(id)
+                    },
+                ))
                 .child(text(format!("{} comments", story.descendants)).font(TYPE_META).color(p.subtle))
-                .child(text(hn::relative_time(story.time, state.now_secs)).font(TYPE_META).color(p.subtle))),
-        2, selected.then_some(accent),
-    )
+                .child(text(hn::relative_time(story.time, state.now_secs)).font(TYPE_META).color(p.subtle)),
+        );
+    if state.mode == Mode::ForYou {
+        let sid = story.id;
+        let liked = state.more_like_ids.contains(&sid);
+        let reason_text = state
+            .recommendation_details
+            .get(&sid)
+            .or_else(|| state.recommendation_reasons.get(&sid))
+            .map(String::as_str)
+            .unwrap_or("Picked based on your interests");
+        card = card.child(
+            row()
+                .key("spotlight-rec-footer")
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(
+                    text(reason_text)
+                        .font(TYPE_META)
+                        .color(accent)
+                        .truncate()
+                        .grow(1.0)
+                        .shrink(),
+                )
+                .child(pill_button(
+                    &format!("spotlight-more-{sid}"),
+                    if liked { "More like this ✓" } else { "More like this" },
+                    liked,
+                    Some(accent),
+                    p,
+                    move |s, tx| {
+                        tx.instant();
+                        s.toggle_more_like_this(sid);
+                    },
+                ))
+                .child(pill_button(
+                    &format!("spotlight-less-{sid}"),
+                    "Less",
+                    false,
+                    Some(p.danger),
+                    p,
+                    move |s, tx| {
+                        tx.instant();
+                        s.hide_recommendation_item(sid, hk::recommend::Signal::LessLikeThis);
+                    },
+                ))
+                .child(pill_button(
+                    &format!("spotlight-dismiss-{sid}"),
+                    "×",
+                    false,
+                    Some(p.danger),
+                    p,
+                    move |s, tx| {
+                        tx.instant();
+                        s.hide_recommendation_item(sid, hk::recommend::Signal::Dismiss);
+                    },
+                )),
+        );
+    }
+    p.float_shadow(card, if selected { 3 } else { 2 }, selected.then_some(accent))
 }
 
 fn render_comment_node(
@@ -1957,6 +2469,51 @@ fn view_side_panel(state: &State, compact: bool, panel_w: f32, p: &Palette) -> E
                 state.toggle_bookmark();
             },
         ));
+    if state.settings.recommendations_enabled {
+        let sid = story.id;
+        let liked = state.more_like_ids.contains(&sid);
+        actions = actions.child(pill_button(
+            "panel-rec-more",
+            if liked {
+                "More like this ✓"
+            } else {
+                "More like this"
+            },
+            liked,
+            Some(accent),
+            p,
+            move |state, tx| {
+                tx.instant();
+                state.toggle_more_like_this(sid);
+            },
+        ));
+    }
+    if state.mode == Mode::ForYou {
+        let sid = story.id;
+        actions = actions
+            .child(pill_button(
+                "panel-rec-less",
+                "Less like this",
+                false,
+                Some(p.danger),
+                p,
+                move |state, tx| {
+                    tx.instant();
+                    state.hide_recommendation_item(sid, hk::recommend::Signal::LessLikeThis);
+                },
+            ))
+            .child(pill_button(
+                "panel-rec-dismiss",
+                "Not interested",
+                false,
+                Some(p.danger),
+                p,
+                move |state, tx| {
+                    tx.instant();
+                    state.hide_recommendation_item(sid, hk::recommend::Signal::Dismiss);
+                },
+            ));
+    }
 
     let has_good_thumb = meta
         .and_then(|m| m.image.as_ref())
@@ -1996,6 +2553,29 @@ fn view_side_panel(state: &State, compact: bool, panel_w: f32, p: &Palette) -> E
                 .w_full(),
         )
         .child(actions);
+
+    if state.mode == Mode::ForYou
+        && let Some(why) = state
+            .recommendation_details
+            .get(&story.id)
+            .or_else(|| state.recommendation_reasons.get(&story.id))
+    {
+        article = article.child(
+            p.float_shadow(
+                col()
+                    .key("why-for-you")
+                    .w_full()
+                    .padding(12.0)
+                    .gap(4.0)
+                    .radius(11.0)
+                    .fill(p.mix(p.surface2, accent, if p.dark { 0.08 } else { 0.06 }))
+                    .child(text("WHY FOR YOU").font(TYPE_SECTION).color(accent))
+                    .child(text(why.as_str()).font(TYPE_META).color(p.text).wrap().w_full()),
+                1,
+                None,
+            ),
+        );
+    }
 
     if let Some(summary) = meta.and_then(|m| m.summary.as_deref()) {
         let source = meta
@@ -2333,6 +2913,7 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
                 .child(hn_logo(24.0, &p))
                 .child(text("HK").font(TYPE_BRAND).color(p.text)),
         )
+        .child(for_you_nav(state, compact, &p))
         .child(
             col()
                 .w_full()
@@ -2546,6 +3127,29 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
             |state, _| state.cycle_sort(),
         ));
     }
+    if state.mode == Mode::Bookmarks
+        && (!state.bookmarks.is_empty() || state.recommendation_stats.bookmarks > 0)
+    {
+        feed_header_row = feed_header_row.child(pill_button(
+            "bookmarks-clear-all",
+            if state.clear_bookmarks_confirm {
+                "Confirm clear?"
+            } else {
+                "Clear all"
+            },
+            state.clear_bookmarks_confirm,
+            Some(p.danger),
+            &p,
+            |s, tx| {
+                tx.instant();
+                if s.clear_bookmarks_confirm {
+                    s.clear_bookmarks();
+                } else {
+                    s.clear_bookmarks_confirm = true;
+                }
+            },
+        ));
+    }
     if state.loading_stories {
         feed_header_row = feed_header_row.child(
             spinner(14.0, p.accent)
@@ -2665,18 +3269,49 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
                 grid_rows = grid_rows.child(line);
             }
         } else {
+            let stats = state.recommendation_stats;
+            let pos = stats.positive_signals(state.settings.rec_use_reads);
             let empty = match state.mode {
-                Mode::Bookmarks => "No saved stories yet. Bookmark any story to read it later.",
-                Mode::Upvoted => "No upvoted items yet in this session.",
-                Mode::Search(_) => "No matching stories found.",
-                Mode::Feed(_) => "No stories loaded. Press Refresh to fetch from Hacker News.",
+                Mode::Bookmarks => "No saved stories yet. Bookmark any story to read it later.".to_owned(),
+                Mode::Upvoted => "No upvoted items yet in this session.".to_owned(),
+                Mode::ForYou if !state.settings.recommendations_enabled => {
+                    "Local recommendations are turned off in Settings.".to_owned()
+                }
+                Mode::ForYou if pos == 0 => {
+                    format!(
+                        "No preference signals yet ({} stories indexed). Bookmark, upvote, or read a few stories to build your local For You feed.",
+                        stats.stories
+                    )
+                }
+                Mode::ForYou => {
+                    format!(
+                        "No strong matches yet across {} indexed stories ({pos} signals). Try setting Minimum relevance to Broad in Settings or browse more feeds.",
+                        stats.stories
+                    )
+                }
+                Mode::Search(_) => "No matching stories found.".to_owned(),
+                Mode::Feed(_) => "No stories loaded. Press Refresh to fetch from Hacker News.".to_owned(),
             };
-            grid_rows = grid_rows.child(
-                el().key("feed-empty")
-                    .w_full()
-                    .padding(16.0)
-                    .child(text(empty).font(TYPE_BODY).color(p.subtle).wrap().w_full()),
-            );
+            let mut empty_col = col()
+                .key("feed-empty")
+                .w_full()
+                .padding(16.0)
+                .gap(10.0)
+                .child(text(empty).font(TYPE_BODY).color(p.subtle).wrap().w_full());
+            if state.mode == Mode::ForYou {
+                empty_col = empty_col.child(pill_button(
+                    "empty-for-you-settings",
+                    "Recommendation settings",
+                    false,
+                    Some(p.accent),
+                    &p,
+                    |s, tx| {
+                        tx.instant();
+                        s.open_settings();
+                    },
+                ));
+            }
+            grid_rows = grid_rows.child(empty_col);
         }
     } else if visible_stories.is_empty() && state.stories_error.is_none() {
         grid_rows = grid_rows.child(
@@ -2692,7 +3327,8 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
                 ),
         );
     } else {
-        let has_spotlight = visible_stories.len() > 1;
+        let has_spotlight = matches!(state.mode, Mode::Feed(Feed::Top) | Mode::ForYou)
+            && visible_stories.len() > 1;
         if has_spotlight {
             let &(orig_idx, story) = &visible_stories[0];
             grid_rows = grid_rows.child(spotlight_card(orig_idx, story, state, &p));
@@ -2931,6 +3567,7 @@ fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
                 state.now_secs = now_secs();
                 state.request_favicons_for(&items);
                 state.request_card_previews(&items, generation);
+                state.save_recommendation_stories(&items);
                 if replace {
                     state.stories = items;
                     state.selected = None;
@@ -2976,6 +3613,7 @@ fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
                 {
                     continue;
                 }
+                state.save_recommendation_discussion(story_id, &items);
                 state.comments.extend(items);
                 state.comments_offset = next_offset;
                 state.loading_comments = false;
@@ -3047,13 +3685,19 @@ fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
             } => {
                 state.voting_ids.remove(&item_id);
                 if let Err(err) = result {
-                    // Roll back optimistic toggle.
                     if unvote {
                         state.upvoted_ids.insert(item_id);
                     } else {
                         state.upvoted_ids.remove(&item_id);
                     }
                     state.comment_error = Some(err);
+                } else if unvote {
+                    state.forget_recommendation_signal(item_id, hk::recommend::Signal::Upvote);
+                } else {
+                    if let Some(story) = state.stories.iter().find(|story| story.id == item_id).cloned() {
+                        state.save_recommendation_story(&story);
+                    }
+                    state.recommendation_feedback(item_id, hk::recommend::Signal::Upvote);
                 }
                 changed = true;
             }

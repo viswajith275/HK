@@ -67,7 +67,7 @@ fn sort_by_and_mode_titles() {
 
 #[test]
 fn state_sorting_pagination_and_panel_transitions() {
-    let mut state = State::from_prefs(Prefs::open("dev.hk.test"));
+    let mut state = State::from_prefs(Prefs::memory());
     state.story_ids = vec![3, 1, 2, 4, 5];
     state.stories = vec![
         make_item(1, "story", "A", None, 10, 50),
@@ -111,4 +111,121 @@ fn state_sorting_pagination_and_panel_transitions() {
     state.toggle_collapse_comment(42);
     assert!(!state.collapsed_comments.contains(&42));
     assert!(!state.any_input_focused());
+}
+
+#[test]
+fn unbookmark_forgets_bookmark_without_recording_less_like_this() {
+    use hk::recommend::Signal;
+
+    let mut state = State::from_prefs(Prefs::memory());
+    state.stories = vec![make_item(
+        99,
+        "story",
+        "Rust compiler borrow checker notes",
+        Some("https://blog.rust-lang.org/borrow"),
+        120,
+        40,
+    )];
+    state.selected = Some(0);
+
+    state.toggle_bookmark();
+    let store = state.recommendation_store.as_ref().unwrap();
+    assert!(store.signal_ids(Signal::Bookmark).unwrap().contains(&99));
+    assert!(!store.signal_ids(Signal::LessLikeThis).unwrap().contains(&99));
+
+    state.toggle_bookmark();
+    let store = state.recommendation_store.as_ref().unwrap();
+    assert!(!store.signal_ids(Signal::Bookmark).unwrap().contains(&99));
+    assert!(!store.signal_ids(Signal::LessLikeThis).unwrap().contains(&99));
+}
+
+#[test]
+fn hide_recommendation_item_updates_list_and_closes_panel() {
+    use hk::recommend::Signal;
+
+    let mut state = State::from_prefs(Prefs::memory());
+    state.mode = Mode::ForYou;
+    state.panel = PanelMode::Story;
+    state.stories = vec![
+        make_item(10, "story", "First", None, 10, 1),
+        make_item(20, "story", "Second", None, 20, 2),
+    ];
+    state.story_ids = vec![10, 20];
+    state.selected = Some(0);
+
+    state.hide_recommendation_item(10, Signal::LessLikeThis);
+    assert_eq!(state.stories.iter().map(|s| s.id).collect::<Vec<_>>(), vec![20]);
+    assert_eq!(state.selected, None);
+    assert_eq!(state.panel, PanelMode::None);
+    assert!(
+        state
+            .recommendation_store
+            .as_ref()
+            .unwrap()
+            .signal_ids(Signal::LessLikeThis)
+            .unwrap()
+            .contains(&10)
+    );
+}
+
+#[test]
+fn clear_bookmarks_removes_saved_items_and_bookmark_signals() {
+    use hk::recommend::Signal;
+
+    let mut state = State::from_prefs(Prefs::memory());
+    state.mode = Mode::Bookmarks;
+    state.panel = PanelMode::Story;
+    state.stories = vec![make_item(55, "story", "Saved story", None, 40, 10)];
+    state.story_ids = vec![55];
+    state.bookmarks = vec![55];
+    state.selected = Some(0);
+    state.save_recommendation_story(&state.stories[0].clone());
+    state.recommendation_feedback(55, Signal::Bookmark);
+    assert_eq!(state.recommendation_stats.bookmarks, 1);
+
+    state.clear_bookmarks();
+    assert!(state.bookmarks.is_empty());
+    assert!(state.stories.is_empty());
+    assert!(state.story_ids.is_empty());
+    assert_eq!(state.selected, None);
+    assert_eq!(state.panel, PanelMode::None);
+    assert_eq!(state.recommendation_stats.bookmarks, 0);
+    assert!(
+        !state
+            .recommendation_store
+            .as_ref()
+            .unwrap()
+            .signal_ids(Signal::Bookmark)
+            .unwrap()
+            .contains(&55)
+    );
+}
+
+#[test]
+fn toggle_more_like_this_persists_signal_and_clears_less_like_this() {
+    use hk::recommend::Signal;
+
+    let mut state = State::from_prefs(Prefs::memory());
+    state.stories = vec![make_item(
+        77,
+        "story",
+        "Distributed consensus notes",
+        Some("https://systems.example/raft"),
+        80,
+        25,
+    )];
+    state.recommendation_feedback(77, Signal::LessLikeThis);
+
+    state.toggle_more_like_this(77);
+    let store = state.recommendation_store.as_ref().unwrap();
+    assert!(state.more_like_ids.contains(&77));
+    assert!(store.signal_ids(Signal::MoreLikeThis).unwrap().contains(&77));
+    assert!(!store.signal_ids(Signal::LessLikeThis).unwrap().contains(&77));
+    assert_eq!(state.recommendation_stats.more_like, 1);
+
+    state.toggle_more_like_this(77);
+    let store = state.recommendation_store.as_ref().unwrap();
+    assert!(!state.more_like_ids.contains(&77));
+    assert!(!store.signal_ids(Signal::MoreLikeThis).unwrap().contains(&77));
+    assert_eq!(state.recommendation_stats.more_like, 0);
 }

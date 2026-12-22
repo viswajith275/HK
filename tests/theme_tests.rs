@@ -1,7 +1,7 @@
 use hk::state::CardMeta;
 use hk::theme::{
-    AppearanceMode, FontScale, Palette, Settings, ThemePreset, dominant_color_from_rgba,
-    is_good_thumbnail, sample_dominant_color,
+    AppearanceMode, FontScale, Palette, RecStrategy, RecStrictness, Settings, ThemePreset,
+    dominant_color_from_rgba, is_good_thumbnail, sample_dominant_color,
 };
 use rune::Pixels;
 use rune::color::Color;
@@ -52,6 +52,13 @@ fn settings_defaults_and_serde_round_trip() {
     assert_eq!(partial.theme, ThemePreset::Nord);
     assert!(partial.hide_jobs);
     assert!(partial.show_thumbnails);
+    assert!(partial.recommendations_enabled);
+    assert_eq!(partial.rec_strategy, RecStrategy::Balanced);
+    assert_eq!(partial.rec_strictness, RecStrictness::Balanced);
+    assert!(partial.rec_use_reads);
+    assert!(partial.rec_use_content);
+    assert!(partial.rec_diversify);
+    assert_eq!(partial.rec_window_days, 45);
 }
 
 #[test]

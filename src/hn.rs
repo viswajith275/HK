@@ -12,7 +12,6 @@ const GITHUB_REPO: &str = "https://github.com/viswajith275/HK";
 const GITHUB_LATEST_RELEASE: &str = "https://api.github.com/repos/viswajith275/HK/releases/latest";
 const GITHUB_TAGS: &str = "https://api.github.com/repos/viswajith275/HK/tags?per_page=1";
 
-/// Latest GitHub release metadata.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ReleaseInfo {
     pub tag_name: String,
@@ -98,7 +97,7 @@ impl Feed {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Item {
     pub id: u64,
     #[serde(rename = "type", default)]
@@ -658,7 +657,6 @@ impl Client {
         }
     }
 
-    /// Lists locally installed Ollama models sorted smallest-first.
     pub fn list_ollama_models(&self) -> Result<Vec<String>, String> {
         let body = self
             .local_http
@@ -712,7 +710,6 @@ impl Client {
         Ok(Some(info))
     }
 
-    /// Returns cached card preview and optionally upgrades summary using a local Ollama model.
     pub fn fetch_article_preview_with(
         &self,
         article_url: &str,
@@ -857,7 +854,6 @@ pub fn extract_summary(html: &str, title: &str) -> Option<String> {
         return meta_desc;
     }
 
-    // Fallback: collect up to 3 readable paragraphs.
     let mut paras = Vec::new();
     let mut p_cursor = 0usize;
     let mut total_len = 0usize;
@@ -914,7 +910,6 @@ fn truncate_summary(s: &str, max_chars: usize) -> String {
     format!("{trimmed}…")
 }
 
-/// Extract `og:image`, `twitter:image`, and clean article `<img>` candidates (skipping icons/logos/tiny tags).
 pub fn extract_image_candidates(html: &str, base_url: &str) -> Vec<String> {
     let lower = html.to_ascii_lowercase();
     let mut out = Vec::new();
@@ -950,7 +945,6 @@ pub fn extract_image_candidates(html: &str, base_url: &str) -> Vec<String> {
         }
     }
 
-    // Fallback: scan article <img> tags if meta image is absent or fails to load.
     let mut cursor = 0usize;
     while out.len() < 4
         && let Some(rel) = lower[cursor..].find("<img")
