@@ -5,7 +5,7 @@
 <h1 align="center">HK</h1>
 
 <p align="center">
-  A fast, borderless native Hacker News client built with Rust and <a href="https://github.com/anomalyco/rune">Rune</a>.
+  A fast, borderless Hacker News reader with private recommendations, built with Rust and <a href="https://github.com/anomalyco/rune">Rune</a>
 </p>
 
 ---
@@ -72,18 +72,18 @@
 
 ## Features
 
-- **Feeds & Search:** Top, Best, New, Ask HN, Show HN, Jobs, and Algolia search with sorting (`Rank` / `Points` / `Discussed`) and on-demand infinite scroll.
-- **Visual Cards & Responsive Grid:** Adaptive multi-column story cards (and compact sidebar at narrow widths) with favicons, high-resolution `og:image` / HTML `<img>` thumbnails, low-res/icon filtering, and soft accent-matched gradient tiles when no image exists.
-- **Side-Panel Reader & Discussions:** Opens stories alongside the feed with automatic scroll-to-top, one-click link copying, external browser actions (article or HN thread), collapsible comment threads, on-demand nested replies (up to depth 3), and `OP` author highlights.
-- **Image-Matched & Role Colors:** Saturation-weighted dominant color extracted from decoded thumbnails, plus per-role color swatches for **Posts** (`Auto` or manual), **Comments**, and **Replies** with live preview.
-- **15 Dual-Mode Themes:** Monochrome (default), Hacker News, YouTube, GitHub, Catppuccin, Material, Tokyo Night, Nord, Rosé Pine, Gruvbox, Solarized, Everforest, Paper, Ink, and Sage — with `System` / `Dark` / `Light` modes and perceptual gamma color blending.
-- **Display & Layout Controls:** Text size scaling (`Small` / `Normal` / `Large`), `Compact cards`, `Show thumbnails`, `Floating shadows`, `Image-matched colors`, and `Reset defaults`.
-- **Accounts & Write Actions:** Cookie-only Hacker News sign-in (via zeroized `SecretInput`), upvote/unvote stories and comments, submit new posts, post top-level comments, and reply inline.
-- **Local AI Summaries (Optional):** Connects to local Ollama (`127.0.0.1:11434`), automatically picking the smallest installed model (or a chosen model in Settings) and falling back cleanly to article excerpts.
-- **Filters, Library & Cache:** Persistent `Bookmarks` (with JSON clipboard export), session `Upvoted` view, `Hide job posts` toggle, comma-separated keyword/domain muting, `Read` history tracking & clearing, in-memory API/preview/favicon caching, and one-click `Clear cache`.
-- **Private For You Feed:** Optional on-device recommendations use locally stored story metadata, summaries, discussions, and weighted bookmarks, upvotes, reads, and negative feedback via a local BM25-style TF-IDF + Rocchio centroid ranker with domain diversity. Configure ranking focus, relevance threshold, history window, signal sources, and profile resets in Settings; personal signals never leave your device.
-- **Update Checker:** Checks GitHub Releases (`viswajith275/HK`) on launch and on demand in Settings (`UPDATES & ABOUT`), showing an update indicator in the sidebar when a newer version is available and linking directly to the GitHub repository.
-- **Smooth Native UI:** GPU-accelerated spring transitions, stepped skeleton shimmers, loading spinners, native platform scroll physics, and keyboard navigation.
+- **Feeds & Search:** Browse Top, Best, New, Ask HN, Show HN, Jobs, and search stories with sorting and infinite scroll.
+- **Spotlight:** Highlights the top post on `Top` and a recurring-topic pick on `For You`.
+- **For You:** On-device recommendations with match reasons, `More like this` / `Less` / `Dismiss` feedback, and tuning controls in Settings.
+- **Story Cards:** Multi-column cards with favicons, article thumbnails, and fallback gradient tiles.
+- **Reader Panel:** Read posts and collapsible nested comment threads alongside the feed, copy links, open in browser, and see why a `For You` post was picked.
+- **Themes & Colors:** 15 light/dark themes, thumbnail-matched accents, and customizable post, comment, and reply colors.
+- **Display Settings:** Text size, compact cards, thumbnails, floating shadows, and reset to defaults.
+- **Accounts & Posting:** Sign in with Hacker News, upvote/unvote, submit posts, comment, and reply inline.
+- **Local AI Summaries:** Optional summaries through local Ollama with automatic fallback to article excerpts.
+- **Library & Filters:** Bookmarks with export and clear-all, session upvotes, job hiding, keyword/domain muting, read history, and cache clearing.
+- **Update Checker:** Checks GitHub Releases for newer versions.
+- **Keyboard Navigation:** Full shortcut support for browsing and managing stories.
 
 ## Keyboard Shortcuts
 
@@ -96,15 +96,6 @@
 | `r` / `Cmd+R` | Refresh current feed |
 | `o` | Open article in browser |
 | `c` | Open HN discussion in browser |
-
-## Project Structure
-
-- `src/lib.rs` — library crate exports (`hn`, `state`, `theme`)
-- `src/hn.rs` — Hacker News Firebase API, Algolia search, web auth/posting, article metadata/image extraction, Ollama summarization, and GitHub release checks
-- `src/theme.rs` — 15 dual-mode themes, typography tokens, perceptual gamma blending, dominant color sampling, and thumbnail quality checks
-- `src/state.rs` — application state, pagination, sorting, filtering, bookmarks, and background task orchestration
-- `src/main.rs` — Rune GPU UI layout, side panels, keyboard shortcuts, and app entrypoint
-- `tests/` — unit and integration test suites (`hn_tests.rs`, `theme_tests.rs`, `state_tests.rs`)
 
 ## Build & Test
 

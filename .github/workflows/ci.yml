@@ -59,10 +59,18 @@ jobs:
 
           def render_png(size):
               aa = 1.5 / size
-              r = 0.036
+              box_half = 0.42
+              box_r = box_half * 0.56
+              origin = 0.5 - box_half
+              span = box_half * 2.0
+              def m(u):
+                  return origin + (u / 24.0) * span
+              r = (2.5 * 0.5 / 24.0) * span
               segs = [
-                  (0.26, 0.32, 0.26, 0.68), (0.46, 0.32, 0.46, 0.68), (0.26, 0.50, 0.46, 0.50),
-                  (0.56, 0.32, 0.56, 0.68), (0.57, 0.51, 0.74, 0.32), (0.62, 0.46, 0.75, 0.68),
+                  (m(5.8), m(5.8), m(5.8), m(18.2)),
+                  (m(18.2), m(5.8), m(18.2), m(18.2)),
+                  (m(5.8), m(13.4), m(12.0), m(7.8)),
+                  (m(12.0), m(7.8), m(18.2), m(13.4)),
               ]
               rows = []
               for y in range(size):
@@ -70,20 +78,20 @@ jobs:
                   row = bytearray(1 + size * 4)
                   for x in range(size):
                       px = (x + 0.5) / size
-                      d_box = sd_round_box(px, py, 0.5, 0.5, 0.42, 0.42, 0.11)
+                      d_box = sd_round_box(px, py, 0.5, 0.5, box_half, box_half, box_r)
                       if d_box > aa:
                           continue
                       alpha = max(0.0, min(1.0, 0.5 - d_box / aa))
                       t = max(0.0, min(1.0, (px + py) * 0.5))
-                      cr = 245.0 * (1.0 - t) + 229.0 * t
-                      cg = 169.0 * (1.0 - t) + 147.0 * t
-                      cb = 127.0 * (1.0 - t) + 104.0 * t
+                      cr = 39.0 * (1.0 - t) + 24.0 * t
+                      cg = 39.0 * (1.0 - t) + 24.0 * t
+                      cb = 42.0 * (1.0 - t) + 27.0 * t
                       d_glyph = min(sd_seg(px, py, *s) - r for s in segs)
                       if d_glyph < aa:
                           g = max(0.0, min(1.0, 0.5 - d_glyph / aa))
-                          cr = cr * (1.0 - g) + 24.0 * g
-                          cg = cg * (1.0 - g) + 25.0 * g
-                          cb = cb * (1.0 - g) + 38.0 * g
+                          cr = cr * (1.0 - g) + 255.0 * g
+                          cg = cg * (1.0 - g) + 255.0 * g
+                          cb = cb * (1.0 - g) + 255.0 * g
                       i = 1 + x * 4
                       row[i] = int(cr + 0.5)
                       row[i + 1] = int(cg + 0.5)
