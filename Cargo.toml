@@ -5,11 +5,25 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "17da32dcf102f518e467864062a6359d23c5b2c6", default-features = true }
+rune = { git = "https://github.com/anomalyco/rune", rev = "17da32dcf102f518e467864062a6359d23c5b2c6", default-features = false, features = [
+  "accessibility",
+  "dbus",
+  "embedded-fonts",
+  "hunspell",
+  "jspi",
+  "metal-backend",
+  "png",
+  "svg",
+  "wayland-csd-frame",
+  "wayland-csd-title",
+  "x11",
+  "segmenter-dictionaries",
+] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
+model2vec-rs = { version = "0.6", default-features = false, features = ["fancy-regex", "local-only"] }
 
 [patch.crates-io]
 wgpu-hal = { path = "vendor/wgpu-hal" }
@@ -17,3 +31,13 @@ naga = { path = "vendor/naga" }
 winit = { path = "vendor/winit" }
 sctk-adwaita = { path = "vendor/sctk-adwaita" }
 parley_engine = { path = "vendor/parley_engine" }
+
+[profile.dev]
+# Abort on panic so macOS doesn't need >16 MB of unwind tables for this Rune build.
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

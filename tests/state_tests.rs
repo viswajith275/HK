@@ -1,10 +1,15 @@
-use hk::hn::{Feed, Item};
-use hk::state::{
-    Mode, PanelMode, SortBy, State, bookmarks_export_json, story_visible,
-};
+use hk::hn::{ArticlePreview, Feed, Item};
+use hk::state::{Mode, PanelMode, SortBy, State, bookmarks_export_json, story_visible};
 use rune::prefs::Prefs;
 
-fn make_item(id: u64, kind: &str, title: &str, url: Option<&str>, score: u32, descendants: u32) -> Item {
+fn make_item(
+    id: u64,
+    kind: &str,
+    title: &str,
+    url: Option<&str>,
+    score: u32,
+    descendants: u32,
+) -> Item {
     Item {
         id,
         kind: kind.to_owned(),
@@ -23,7 +28,14 @@ fn make_item(id: u64, kind: &str, title: &str, url: Option<&str>, score: u32, de
 
 #[test]
 fn story_visibility_filters_jobs_and_muted_terms() {
-    let job = make_item(1, "job", "Acme is hiring", Some("https://acme.example/jobs"), 1, 0);
+    let job = make_item(
+        1,
+        "job",
+        "Acme is hiring",
+        Some("https://acme.example/jobs"),
+        1,
+        0,
+    );
     let story = make_item(
         2,
         "story",
@@ -37,12 +49,27 @@ fn story_visibility_filters_jobs_and_muted_terms() {
     assert!(story_visible(&job, &Mode::Feed(Feed::Jobs), true, ""));
     assert!(story_visible(&job, &Mode::Feed(Feed::Top), false, ""));
 
-    assert!(!story_visible(&story, &Mode::Feed(Feed::Top), false, "crypto, pdf"));
-    assert!(!story_visible(&story, &Mode::Feed(Feed::Top), false, "EXAMPLE.ORG"));
+    assert!(!story_visible(
+        &story,
+        &Mode::Feed(Feed::Top),
+        false,
+        "crypto, pdf"
+    ));
+    assert!(!story_visible(
+        &story,
+        &Mode::Feed(Feed::Top),
+        false,
+        "EXAMPLE.ORG"
+    ));
 
     let mut body_story = story.clone();
     body_story.text = Some("A detailed discussion of database systems".to_owned());
-    assert!(!story_visible(&body_story, &Mode::Feed(Feed::Top), false, "database"));
+    assert!(!story_visible(
+        &body_story,
+        &Mode::Feed(Feed::Top),
+        false,
+        "database"
+    ));
     assert!(story_visible(&story, &Mode::Feed(Feed::Top), false, "rust"));
 }
 
@@ -79,15 +106,24 @@ fn state_sorting_pagination_and_panel_transitions() {
 
     state.sort_by = SortBy::Score;
     state.sort_stories();
-    assert_eq!(state.stories.iter().map(|s| s.id).collect::<Vec<_>>(), vec![2, 3, 1]);
+    assert_eq!(
+        state.stories.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![2, 3, 1]
+    );
 
     state.sort_by = SortBy::Comments;
     state.sort_stories();
-    assert_eq!(state.stories.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 3, 2]);
+    assert_eq!(
+        state.stories.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![1, 3, 2]
+    );
 
     state.sort_by = SortBy::Rank;
     state.sort_stories();
-    assert_eq!(state.stories.iter().map(|s| s.id).collect::<Vec<_>>(), vec![3, 1, 2]);
+    assert_eq!(
+        state.stories.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![3, 1, 2]
+    );
 
     state.select_story(0);
     assert_eq!(state.panel, PanelMode::Story);
@@ -131,12 +167,22 @@ fn unbookmark_forgets_bookmark_without_recording_less_like_this() {
     state.toggle_bookmark();
     let store = state.recommendation_store.as_ref().unwrap();
     assert!(store.signal_ids(Signal::Bookmark).unwrap().contains(&99));
-    assert!(!store.signal_ids(Signal::LessLikeThis).unwrap().contains(&99));
+    assert!(
+        !store
+            .signal_ids(Signal::LessLikeThis)
+            .unwrap()
+            .contains(&99)
+    );
 
     state.toggle_bookmark();
     let store = state.recommendation_store.as_ref().unwrap();
     assert!(!store.signal_ids(Signal::Bookmark).unwrap().contains(&99));
-    assert!(!store.signal_ids(Signal::LessLikeThis).unwrap().contains(&99));
+    assert!(
+        !store
+            .signal_ids(Signal::LessLikeThis)
+            .unwrap()
+            .contains(&99)
+    );
 }
 
 #[test]
@@ -154,7 +200,10 @@ fn hide_recommendation_item_updates_list_and_closes_panel() {
     state.selected = Some(0);
 
     state.hide_recommendation_item(10, Signal::LessLikeThis);
-    assert_eq!(state.stories.iter().map(|s| s.id).collect::<Vec<_>>(), vec![20]);
+    assert_eq!(
+        state.stories.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![20]
+    );
     assert_eq!(state.selected, None);
     assert_eq!(state.panel, PanelMode::None);
     assert!(
@@ -219,13 +268,83 @@ fn toggle_more_like_this_persists_signal_and_clears_less_like_this() {
     state.toggle_more_like_this(77);
     let store = state.recommendation_store.as_ref().unwrap();
     assert!(state.more_like_ids.contains(&77));
-    assert!(store.signal_ids(Signal::MoreLikeThis).unwrap().contains(&77));
-    assert!(!store.signal_ids(Signal::LessLikeThis).unwrap().contains(&77));
+    assert!(
+        store
+            .signal_ids(Signal::MoreLikeThis)
+            .unwrap()
+            .contains(&77)
+    );
+    assert!(
+        !store
+            .signal_ids(Signal::LessLikeThis)
+            .unwrap()
+            .contains(&77)
+    );
     assert_eq!(state.recommendation_stats.more_like, 1);
 
     state.toggle_more_like_this(77);
     let store = state.recommendation_store.as_ref().unwrap();
     assert!(!state.more_like_ids.contains(&77));
-    assert!(!store.signal_ids(Signal::MoreLikeThis).unwrap().contains(&77));
+    assert!(
+        !store
+            .signal_ids(Signal::MoreLikeThis)
+            .unwrap()
+            .contains(&77)
+    );
     assert_eq!(state.recommendation_stats.more_like, 0);
+}
+
+#[test]
+fn preserves_current_model_summary_and_allows_model_change_overwrite() {
+    let mut state = State::from_prefs(Prefs::memory());
+    let item = make_item(
+        71,
+        "story",
+        "Compiler notes",
+        Some("https://example.com/p"),
+        10,
+        1,
+    );
+    let store = state.recommendation_store.as_mut().unwrap();
+    store.save_item(&item, 1).unwrap();
+    let model_summary = "A clear model summary about compiler internals and optimization passes.";
+    store
+        .update_summary_with_source(71, model_summary, &hk::hn::model_summary_source("qwen"), 2)
+        .unwrap();
+    state.settings.local_model = Some("qwen".to_owned());
+
+    let excerpt_preview = ArticlePreview {
+        summary: Some(
+            "A different short excerpt that should not replace the model output.".to_owned(),
+        ),
+        summary_source: Some("excerpt".to_owned()),
+        ..ArticlePreview::default()
+    };
+    state.store_card_meta(71, excerpt_preview.clone());
+    let card = state.cards.get(&71).unwrap();
+    assert_eq!(card.summary.as_deref(), Some(model_summary));
+    assert_eq!(
+        card.summary_source.as_deref(),
+        Some(hk::hn::model_summary_source("qwen").as_str())
+    );
+    assert_eq!(
+        state
+            .recommendation_store
+            .as_ref()
+            .unwrap()
+            .summary(71)
+            .unwrap()
+            .unwrap()
+            .0,
+        model_summary
+    );
+
+    state.settings.local_model = Some("llama".to_owned());
+    state.store_card_meta(71, excerpt_preview);
+    let card = state.cards.get(&71).unwrap();
+    assert_eq!(
+        card.summary.as_deref(),
+        Some("A different short excerpt that should not replace the model output.")
+    );
+    assert_eq!(card.summary_source.as_deref(), Some("excerpt"));
 }

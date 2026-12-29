@@ -74,7 +74,7 @@
 
 - **Feeds & Search:** Browse Top, Best, New, Ask HN, Show HN, Jobs, and search stories with sorting and infinite scroll.
 - **Spotlight:** Highlights the top post on `Top` and a recurring-topic pick on `For You`.
-- **For You:** On-device recommendations with match reasons, `More like this` / `Less` / `Dismiss` feedback, and tuning controls in Settings.
+- **For You:** On-device recommendations with semantic similarity always on, match reasons, `More like this` / `Less` / `Dismiss` feedback, and tuning controls in Settings.
 - **Story Cards:** Multi-column cards with favicons, article thumbnails, and fallback gradient tiles.
 - **Reader Panel:** Read posts and collapsible nested comment threads alongside the feed, copy links, open in browser, and see why a `For You` post was picked.
 - **Themes & Colors:** 15 light/dark themes, thumbnail-matched accents, and customizable post, comment, and reply colors.
@@ -91,11 +91,25 @@
 | --- | --- |
 | `j` / `↓` | Next story |
 | `k` / `↑` | Previous story |
+| `l` / `→` | Next story |
+| `h` / `←` | Previous story |
 | `Esc` | Close inline reply box or side panel |
 | `b` | Bookmark / unbookmark selected story |
 | `r` / `Cmd+R` | Refresh current feed |
 | `o` | Open article in browser |
 | `c` | Open HN discussion in browser |
+
+## Project Structure
+
+- `src/app.rs` — app view, keyboard handling, and background poll wiring
+- `src/ui/` — Rune UI components (`widgets`, `cards`, `auth`, `settings`, `reader`)
+- `src/hn/` — Hacker News client, article parsing, and summarization
+- `src/recommend/` — local recommendation store, semantic features, and ranking
+- `src/state/` — app state, feed loading, previews, accounts, and actions
+- `src/theme/` — design tokens, settings, palettes, and thumbnail color sampling
+- `src/embed/` — BLINK embeddings and extractive summaries
+- Unit tests live next to their modules as `tests.rs`; integration tests live in `tests/`.
+- Assets for the on-device embedding model live in `assets/blink-8m/`.
 
 ## Build & Test
 
@@ -117,7 +131,7 @@ sudo apt-get install -y libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
 Contributions are welcome:
 
 1. Fork the repository and create a topic branch from `main`.
-2. Keep `#![forbid(unsafe_code)]` intact and place new logic in the appropriate module (`hn`, `theme`, `state`, or `main`) with tests in `tests/`.
+2. Keep `#![forbid(unsafe_code)]` intact and place new logic in the appropriate module (`hn`, `recommend`, `state`, `theme`, `embed`, `ui`, or `app`) with unit tests in the matching `tests.rs` file or integration tests in `tests/`.
 3. Run the test suite and release build before opening a pull request:
    ```sh
    cargo test --offline

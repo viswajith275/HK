@@ -1,11 +1,13 @@
 # HK Design System
 
-A calm, colorful, borderless macOS reading & posting desk for Hacker News. Built on **Catppuccin Macchiato** (dark) and **Catppuccin Latte** (light) over soft layered floating shadows — readable mid-contrast pastels that feel lively without distracting glare.
+A calm, colorful, borderless desktop reading & posting desk for Hacker News on Windows, Linux, and macOS. Built on **Catppuccin Macchiato** (dark) and **Catppuccin Latte** (light) over soft layered floating shadows — readable mid-contrast pastels that feel lively without distracting glare.
 
 ## Brand & Identity
 
 - **Name:** `HK`
 - **Logo:** `24×24` rounded square (`radius 7 pt`) in theme brand color (`#f5a97f` dark / `#fe640b` light on Catppuccin) with bold `HK` monogram and soft tinted floating shadow.
+- **Window chrome:** a 40pt themed titlebar band uses Rune's cross-platform `Titlebar` (macOS traffic lights leading, Windows caption buttons trailing, Linux own-frame caption buttons per desktop layout) and keeps app content clear of `Cx::chrome_insets`. The band is the window drag region; shortcut hints use each platform's primary modifier (`⌘` on macOS, `Ctrl` elsewhere).
+- **Responsive layout:** wide windows keep sidebar, feed, and reader; below 1080pt the reader replaces the sidebar so the feed and article stay readable; compact spacing applies below 960pt. Every story renders a **FULL POST** card before discussion (extracted article body, self-post text, loading skeleton, or an open-original fallback).
 
 ## Visual Principles
 

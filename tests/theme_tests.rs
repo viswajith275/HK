@@ -25,6 +25,51 @@ fn all_themes_render_valid_light_and_dark_palettes() {
 }
 
 #[test]
+fn secondary_text_and_accents_meet_contrast_floor_on_every_theme() {
+    fn luminance(c: Color) -> f32 {
+        let linear = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+    }
+    fn ratio(a: Color, b: Color) -> f32 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+    for preset in ThemePreset::ALL {
+        for dark in [true, false] {
+            let p = Palette::for_preset(dark, preset, true, true);
+            for bg in [p.canvas, p.surface1, p.surface2, p.surface3] {
+                assert!(
+                    ratio(p.muted, bg) >= 4.4,
+                    "muted contrast {:?} dark={dark}",
+                    preset
+                );
+                assert!(
+                    ratio(p.subtle, bg) >= 4.4,
+                    "subtle contrast {:?} dark={dark}",
+                    preset
+                );
+                assert!(
+                    ratio(p.accent, bg) >= 4.4,
+                    "accent contrast {:?} dark={dark}",
+                    preset
+                );
+            }
+            assert!(
+                ratio(p.accent, p.accent_bg) >= 4.4,
+                "accent on accent_bg {:?} dark={dark}",
+                preset
+            );
+        }
+    }
+}
+
+#[test]
 fn appearance_and_font_scale_behave_as_expected() {
     assert!(AppearanceMode::System.is_dark(true));
     assert!(!AppearanceMode::System.is_dark(false));
@@ -68,8 +113,18 @@ fn palette_mixing_and_role_colors() {
     assert_eq!(mono.hash_color("alice"), mono.hash_color("bob"));
     assert!(!mono.shadows);
 
-    let a = Color { r: 0.1, g: 0.2, b: 0.3, a: 1.0 };
-    let b = Color { r: 0.8, g: 0.6, b: 0.4, a: 1.0 };
+    let a = Color {
+        r: 0.1,
+        g: 0.2,
+        b: 0.3,
+        a: 1.0,
+    };
+    let b = Color {
+        r: 0.8,
+        g: 0.6,
+        b: 0.4,
+        a: 1.0,
+    };
     let m0 = p.mix(a, b, -1.0);
     let m1 = p.mix(a, b, 2.0);
     assert!((m0.r - a.r).abs() < 1e-4);
@@ -95,10 +150,7 @@ fn dominant_color_and_thumbnail_quality_checks() {
         2,
         2,
         vec![
-            0, 0, 0, 255,
-            255, 255, 255, 255,
-            255, 110, 60, 255,
-            250, 100, 50, 255,
+            0, 0, 0, 255, 255, 255, 255, 255, 255, 110, 60, 255, 250, 100, 50, 255,
         ],
     );
     let vibrant = sample_dominant_color(&px).unwrap();
@@ -111,6 +163,8 @@ fn dominant_color_and_thumbnail_quality_checks() {
         accent_sampled: true,
         summary: None,
         summary_source: None,
+        body: None,
+        fetch_failed: false,
         done: true,
     };
     let p = Palette::for_preset(true, ThemePreset::TokyoNight, true, true);
